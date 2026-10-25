@@ -256,7 +256,7 @@ export function EvaluationsModule({
   useEffect(() => {
     if (typeof window === "undefined") return;
     const filledItems = activeAllItems.filter(
-      (item) => item.selfScore > 0 || item.strengths.trim() || item.weaknesses.trim() || item.improvementPlan.trim()
+      (item) => item.selfScore > 0 || Boolean(item.strengths?.trim()) || Boolean(item.weaknesses?.trim()) || Boolean(item.improvementPlan?.trim())
     );
     if (filledItems.length === 0) return;
 

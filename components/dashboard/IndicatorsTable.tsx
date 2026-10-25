@@ -28,8 +28,9 @@ export function IndicatorsTable({
   ];
 
   const filtered = indicators.filter((item) => {
+    const q = (query ?? "").trim().toLowerCase();
     const matchesSearch =
-      `${item.code} ${item.title_th}`.toLowerCase().includes(query.toLowerCase());
+      !q || `${item.code ?? ""} ${item.title_th ?? ""}`.toLowerCase().includes(q);
     const matchesStandard = item.standard_id ? item.standard_id === selectedStandard : true;
     return matchesSearch && (query ? true : matchesStandard);
   });

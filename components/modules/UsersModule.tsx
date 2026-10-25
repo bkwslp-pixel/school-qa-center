@@ -136,20 +136,22 @@ export function UsersModule({
   const handleCopyUserLoginInfo = (u: Profile) => {
     const siteUrl = getSiteUrl();
     const defaultPass = "Bkwslp@2026";
-    const message = `🏫 ข้อมูลเข้าใช้งานระบบประกันคุณภาพ School QA Center (รร.เทศบาล ๑ บ้านกลาง)\n\n👤 ชื่อ-สกุล: ${u.full_name}\n💼 ตำแหน่ง: ${u.position || "ครูผู้สอน"}\n🏢 ฝ่าย/กลุ่มงาน: ${u.department || "กลุ่มบริหารงานวิชาการ"}\n🔑 รหัสผ่านเริ่มต้น: ${defaultPass}\n🏷️ สิทธิ์ในระบบ: ${getRoleLabel(u.role)}\n\n🌐 ลิงก์เข้าสู่ระบบ:\n${siteUrl}\n\n📌 ขั้นตอนการใช้งาน:\n1. เปิดลิงก์ด้านบนผ่านเว็บเบราว์เซอร์ (มือถือหรือคอมพิวเตอร์)\n2. เข้าสู่ระบบด้วยอีเมล Gmail ของท่าน และรหัสผ่าน ${defaultPass}\n3. เข้าตรวจเช็คและแนบหลักฐานประกันคุณภาพตามตัวชี้วัดที่ได้รับมอบหมาย`;
+    const userName = u.full_name || "บุคลากร";
+    const message = `🏫 ข้อมูลเข้าใช้งานระบบประกันคุณภาพ School QA Center (รร.เทศบาล ๑ บ้านกลาง)\n\n👤 ชื่อ-สกุล: ${userName}\n💼 ตำแหน่ง: ${u.position || "ครูผู้สอน"}\n🏢 ฝ่าย/กลุ่มงาน: ${u.department || "กลุ่มบริหารงานวิชาการ"}\n🔑 รหัสผ่านเริ่มต้น: ${defaultPass}\n🏷️ สิทธิ์ในระบบ: ${getRoleLabel(u.role)}\n\n🌐 ลิงก์เข้าสู่ระบบ:\n${siteUrl}\n\n📌 ขั้นตอนการใช้งาน:\n1. เปิดลิงก์ด้านบนผ่านเว็บเบราว์เซอร์ (มือถือหรือคอมพิวเตอร์)\n2. เข้าสู่ระบบด้วยอีเมล Gmail ของท่าน และรหัสผ่าน ${defaultPass}\n3. เข้าตรวจเช็คและแนบหลักฐานประกันคุณภาพตามตัวชี้วัดที่ได้รับมอบหมาย`;
 
     navigator.clipboard.writeText(message);
-    showToast(`คัดลอกข้อมูลส่งต่อสำหรับ "${u.full_name}" สำเร็จ`, "success", "คัดลอกสำเร็จ");
+    showToast(`คัดลอกข้อมูลส่งต่อสำหรับ "${userName}" สำเร็จ`, "success", "คัดลอกสำเร็จ");
   };
 
   // Open modal popup showing individual user login details
   const handleShowUserLoginModal = (u: Profile) => {
     const siteUrl = getSiteUrl();
     const defaultPass = "Bkwslp@2026";
-    const message = `🏫 ข้อมูลเข้าใช้งานระบบประกันคุณภาพ School QA Center (รร.เทศบาล ๑ บ้านกลาง)\n\n👤 ชื่อ-สกุล: ${u.full_name}\n💼 ตำแหน่ง: ${u.position || "ครูผู้สอน"}\n🏢 ฝ่าย/กลุ่มงาน: ${u.department || "กลุ่มบริหารงานวิชาการ"}\n🔑 รหัสผ่านเริ่มต้น: ${defaultPass}\n🏷️ สิทธิ์ในระบบ: ${getRoleLabel(u.role)}\n\n🌐 ลิงก์เข้าสู่ระบบ:\n${siteUrl}\n\n📌 ขั้นตอนการใช้งาน:\n1. เปิดลิงก์ด้านบนผ่านเว็บเบราว์เซอร์\n2. เข้าสู่ระบบด้วยอีเมล Gmail ของท่าน และรหัสผ่าน ${defaultPass}\n3. เข้าตรวจเช็คและแนบหลักฐานประกันคุณภาพตามตัวชี้วัดที่ได้รับมอบหมาย`;
+    const userName = u.full_name || "บุคลากร";
+    const message = `🏫 ข้อมูลเข้าใช้งานระบบประกันคุณภาพ School QA Center (รร.เทศบาล ๑ บ้านกลาง)\n\n👤 ชื่อ-สกุล: ${userName}\n💼 ตำแหน่ง: ${u.position || "ครูผู้สอน"}\n🏢 ฝ่าย/กลุ่มงาน: ${u.department || "กลุ่มบริหารงานวิชาการ"}\n🔑 รหัสผ่านเริ่มต้น: ${defaultPass}\n🏷️ สิทธิ์ในระบบ: ${getRoleLabel(u.role)}\n\n🌐 ลิงก์เข้าสู่ระบบ:\n${siteUrl}\n\n📌 ขั้นตอนการใช้งาน:\n1. เปิดลิงก์ด้านบนผ่านเว็บเบราว์เซอร์\n2. เข้าสู่ระบบด้วยอีเมล Gmail ของท่าน และรหัสผ่าน ${defaultPass}\n3. เข้าตรวจเช็คและแนบหลักฐานประกันคุณภาพตามตัวชี้วัดที่ได้รับมอบหมาย`;
 
     showAlert({
-      title: `ข้อมูลการเข้าสู่ระบบ: ${u.full_name}`,
+      title: `ข้อมูลการเข้าสู่ระบบ: ${userName}`,
       message: `ตำแหน่ง: ${u.position || "-"}\nฝ่ายงาน: ${u.department || "-"}\nบทบาท: ${getRoleLabel(u.role)}\nรหัสผ่านเริ่มต้น: ${defaultPass}\nลิงก์เข้าสู่ระบบ: ${siteUrl}`,
       type: "info",
       nextStep: "สามารถกดปุ่ม 'คัดลอกข้อความสำหรับส่งให้ครูท่านนี้' ด้านล่าง เพื่อนำไปส่งทางแชท LINE หรืออีเมลให้คุณครูท่านนี้ได้ทันที",
@@ -218,7 +220,7 @@ export function UsersModule({
           const role = p.user_roles?.[0]?.role || "teacher";
           return {
             id: p.id,
-            full_name: p.full_name,
+            full_name: p.full_name || "ไม่ระบุชื่อ",
             position: p.position || "ครูผู้สอน",
             department: p.department || "กลุ่มสาระการเรียนรู้",
             phone: p.phone,
@@ -239,10 +241,16 @@ export function UsersModule({
   }, [fetchUsers]);
 
   const filtered = userList.filter((u) => {
+    const searchLower = (search ?? "").trim().toLowerCase();
+    const fullName = (u.full_name ?? "").toLowerCase();
+    const dept = (u.department ?? "").toLowerCase();
+    const pos = (u.position ?? "").toLowerCase();
+
     const matchesSearch =
-      u.full_name.toLowerCase().includes(search.toLowerCase()) ||
-      (u.department ?? "").toLowerCase().includes(search.toLowerCase()) ||
-      (u.position ?? "").toLowerCase().includes(search.toLowerCase());
+      !searchLower ||
+      fullName.includes(searchLower) ||
+      dept.includes(searchLower) ||
+      pos.includes(searchLower);
 
     const matchesRole =
       selectedRoleFilter === "all" || u.role === selectedRoleFilter;
@@ -893,7 +901,7 @@ export function UsersModule({
                   <tr key={userItem.id}>
                     <td style={{ textAlign: "center" }}>{idx + 1}</td>
                     <td>
-                      <strong style={{ color: "#0f2e54", fontSize: 13 }}>{userItem.full_name}</strong>
+                      <strong style={{ color: "#0f2e54", fontSize: 13 }}>{userItem.full_name || "ไม่ระบุชื่อ"}</strong>
                     </td>
                     <td>{userItem.position}</td>
                     <td>{userItem.department}</td>

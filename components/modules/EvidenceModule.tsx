@@ -457,10 +457,12 @@ interface EvidenceDbRow {
   };
 
   const filtered = evidenceList.filter((item) => {
+    const searchLower = (search ?? "").trim().toLowerCase();
     const matchesSearch =
-      item.title.toLowerCase().includes(search.toLowerCase()) ||
-      (item.description ?? "").toLowerCase().includes(search.toLowerCase()) ||
-      (item.indicator_code ?? "").includes(search);
+      !searchLower ||
+      (item.title ?? "").toLowerCase().includes(searchLower) ||
+      (item.description ?? "").toLowerCase().includes(searchLower) ||
+      (item.indicator_code ?? "").toLowerCase().includes(searchLower);
     const matchesType = typeFilter === "all" || item.evidence_type === typeFilter;
     return matchesSearch && matchesType;
   });

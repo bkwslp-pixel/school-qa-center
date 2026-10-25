@@ -333,10 +333,12 @@ export function TasksModule({
   };
 
   const filtered = tasks.filter((t) => {
+    const searchLower = (search ?? "").trim().toLowerCase();
     const matchesSearch =
-      t.title.toLowerCase().includes(search.toLowerCase()) ||
-      (t.description ?? "").toLowerCase().includes(search.toLowerCase()) ||
-      (t.assignee_name ?? "").toLowerCase().includes(search.toLowerCase());
+      !searchLower ||
+      (t.title ?? "").toLowerCase().includes(searchLower) ||
+      (t.description ?? "").toLowerCase().includes(searchLower) ||
+      (t.assignee_name ?? "").toLowerCase().includes(searchLower);
 
     const matchesStatus =
       statusFilter === "all"

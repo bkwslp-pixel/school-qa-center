@@ -56,13 +56,15 @@ export function StandardsModule({
   }, [levelTab]);
 
   const filteredIndicators = useMemo(() => {
+    const searchLower = (searchTerm ?? "").trim().toLowerCase();
     return activeIndicators.filter((item) => {
       const matchesSearch =
-        `${item.code} ${item.title} ${item.description}`
+        !searchLower ||
+        `${item.code ?? ""} ${item.title ?? ""} ${item.description ?? ""}`
           .toLowerCase()
-          .includes(searchTerm.toLowerCase());
+          .includes(searchLower);
       const matchesStd = item.standardId === currentStandardId;
-      return searchTerm ? matchesSearch : matchesStd;
+      return searchLower ? matchesSearch : matchesStd;
     });
   }, [activeIndicators, currentStandardId, searchTerm]);
 
