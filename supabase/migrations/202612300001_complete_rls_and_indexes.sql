@@ -67,6 +67,8 @@ ALTER TABLE public.evaluation_cycles
 
 -- 1.5 EVALUATIONS
 ALTER TABLE public.evaluations
+  ADD COLUMN IF NOT EXISTS evaluation_cycle_id UUID,
+  ADD COLUMN IF NOT EXISTS indicator_id UUID,
   ADD COLUMN IF NOT EXISTS evaluator_id UUID,
   ADD COLUMN IF NOT EXISTS self_score NUMERIC(3,2),
   ADD COLUMN IF NOT EXISTS evaluated_score NUMERIC(3,2),
@@ -133,23 +135,34 @@ ALTER TABLE public.tasks
   ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 
 -- =============================================================================
--- 2. Helper Functions (cast role::text so both app_role ENUM and VARCHAR work!)
+-- 2. Helper Functions (preserve existing target_school_id signature on live DB!)
 -- =============================================================================
-CREATE OR REPLACE FUNCTION public.is_school_member(check_school_id UUID)
-RETURNS BOOLEAN
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT EXISTS (
-    SELECT 1 FROM public.user_roles
-    WHERE user_id = auth.uid()
-      AND (check_school_id IS NULL OR school_id = check_school_id)
-  );
-$$;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc
+    WHERE proname = 'is_school_member'
+      AND pronamespace = 'public'::regnamespace
+  ) THEN
+    EXECUTE $func$
+      CREATE FUNCTION public.is_school_member(target_school_id UUID)
+      RETURNS BOOLEAN
+      LANGUAGE sql
+      STABLE
+      SECURITY DEFINER
+      SET search_path = public
+      AS $body$
+        SELECT EXISTS (
+          SELECT 1 FROM public.user_roles
+          WHERE user_id = auth.uid()
+            AND (target_school_id IS NULL OR school_id = target_school_id)
+        );
+      $body$;
+    $func$;
+  END IF;
+END $$;
 
-CREATE OR REPLACE FUNCTION public.is_school_admin_or_leader(check_school_id UUID DEFAULT NULL)
+CREATE OR REPLACE FUNCTION public.is_school_admin_or_leader(target_school_id UUID DEFAULT NULL)
 RETURNS BOOLEAN
 LANGUAGE sql
 STABLE
@@ -159,7 +172,7 @@ AS $$
   SELECT EXISTS (
     SELECT 1 FROM public.user_roles
     WHERE user_id = auth.uid()
-      AND (check_school_id IS NULL OR school_id = check_school_id)
+      AND (target_school_id IS NULL OR school_id = target_school_id)
       AND role::text IN ('admin', 'school_leadership')
   );
 $$;
