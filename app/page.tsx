@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { Shield } from "lucide-react";
 import { getSupabase } from "@/lib/supabase";
@@ -10,11 +10,13 @@ import { useNotification } from "@/components/ui/NotificationProvider";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { WelcomeBanner } from "@/components/dashboard/WelcomeBanner";
+import { EcosystemProgressWidget } from "@/components/dashboard/EcosystemProgressWidget";
 import { StatGrid } from "@/components/dashboard/StatGrid";
 import { AnalyticsGrid } from "@/components/dashboard/AnalyticsGrid";
 import { IndicatorsTable } from "@/components/dashboard/IndicatorsTable";
 import { TasksWidget } from "@/components/dashboard/TasksWidget";
 
+import { EcosystemPlanModule } from "@/components/modules/EcosystemPlanModule";
 import { StandardsModule } from "@/components/modules/StandardsModule";
 import { EvidenceModule } from "@/components/modules/EvidenceModule";
 import { EvaluationsModule } from "@/components/modules/EvaluationsModule";
@@ -27,20 +29,38 @@ import { LoginModal } from "@/components/auth/LoginModal";
 import { InvitePasswordModal } from "@/components/auth/InvitePasswordModal";
 import { ChangePasswordModal } from "@/components/auth/ChangePasswordModal";
 
-import { BASIC_EDUCATION_INDICATORS } from "@/lib/qa-framework";
+import { BASIC_EDUCATION_INDICATORS, EARLY_CHILDHOOD_INDICATORS } from "@/lib/qa-framework";
+import { loadLocalEvaluations, scoreToQualityLabel } from "@/lib/evaluation-store";
 
-const standardEducationIndicators: Indicator[] = BASIC_EDUCATION_INDICATORS.map((ind) => ({
-  id: `ind-${ind.code}`,
-  code: ind.code,
-  title_th: ind.title,
-  standard_id:
-    ind.standardCode === "มาตรฐานที่ ๑" ? "s1" : ind.standardCode === "มาตรฐานที่ ๒" ? "s2" : "s3",
-  quality_level: "รอการประเมิน",
-  evidence_count: 0,
-  responsible_person: "คณะกรรมการประกันคุณภาพและกลุ่มสาระการเรียนรู้",
-  status: "not_started",
-  weight: ind.weight,
-}));
+const buildBaseBasicIndicators = (): Indicator[] =>
+  BASIC_EDUCATION_INDICATORS.map((ind) => ({
+    id: `ind-be-${ind.code}`,
+    code: ind.code,
+    title_th: ind.title,
+    standard_id:
+      ind.standardCode === "มาตรฐานที่ ๑" ? "s1" : ind.standardCode === "มาตรฐานที่ ๒" ? "s2" : "s3",
+    quality_level: "รอการประเมิน",
+    evidence_count: 0,
+    responsible_person: "คณะกรรมการประกันคุณภาพและกลุ่มสาระการเรียนรู้",
+    status: "not_started",
+    weight: ind.weight,
+    education_level: "basic_education",
+  }));
+
+const buildBaseEarlyIndicators = (): Indicator[] =>
+  EARLY_CHILDHOOD_INDICATORS.map((ind) => ({
+    id: `ind-ec-${ind.code}`,
+    code: `ปฐมวัย-${ind.code}`,
+    title_th: ind.title,
+    standard_id:
+      ind.standardCode === "มาตรฐานที่ ๑" ? "s1" : ind.standardCode === "มาตรฐานที่ ๒" ? "s2" : "s3",
+    quality_level: "รอการประเมิน",
+    evidence_count: 0,
+    responsible_person: "คณะครูปฐมวัยและฝ่ายวิชาการ",
+    status: "not_started",
+    weight: ind.weight,
+    education_level: "early_childhood",
+  }));
 
 const educationLevels = ["ทุกระดับ", "ปฐมวัย", "ประถมศึกษา", "มัธยมศึกษา"];
 
@@ -88,17 +108,27 @@ export default function DashboardPage() {
     affiliation: "สังกัดเทศบาลตำบลบ้านกลาง กรมส่งเสริมการปกครองท้องถิ่น",
   });
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [indicators, setIndicators] = useState<Indicator[]>(standardEducationIndicators);
+  const [dbIndicators, setDbIndicators] = useState<Indicator[]>([]);
+  const [liveEvidenceRows, setLiveEvidenceRows] = useState<
+    Array<{ code?: string; academic_year?: string | null }>
+  >([]);
+  const [liveEvalScores, setLiveEvalScores] = useState<{
+    basic: Record<string, { score: number; status: string }>;
+    early: Record<string, { score: number; status: string }>;
+  }>({ basic: {}, early: {} });
+  const [evalRefreshTick, setEvalRefreshTick] = useState(0);
   const [evidenceCount, setEvidenceCount] = useState(0);
-  const [taskCount, setTaskCount] = useState(0);
-  const [indicatorCount, setIndicatorCount] = useState(standardEducationIndicators.length);
-  const [evaluationsSummary, setEvaluationsSummary] = useState<{
-    excellent?: number;
-    good?: number;
-    medium?: number;
-    fair?: number;
-    needsWork?: number;
-  } | undefined>(undefined);
+
+  // Cross-module deep-linking states
+  const [evidenceDeepLink, setEvidenceDeepLink] = useState<{
+    code?: string | null;
+    level?: "early" | "basic";
+  }>({});
+  const [evalDeepLink, setEvalDeepLink] = useState<{
+    standardId?: string | null;
+    code?: string | null;
+    level?: "early" | "basic";
+  }>({});
 
   // Synchronize menu with URL query parameters and browser navigation history
   const handleSelectMenu = useCallback((menu: string) => {
@@ -128,30 +158,30 @@ export default function DashboardPage() {
       const [
         schoolsRes,
         evidenceRes,
+        evidenceListRes,
         tasksRes,
-        tasksCountRes,
         indicatorsRes,
-        indicatorsCountRes,
         yearsRes,
+        cyclesRes,
         evaluationsRes,
       ] = await Promise.all([
-        sb.from("schools").select("id,name,province,district,affiliation").limit(1).maybeSingle(),
+        sb.from("schools").select("id,name,province,district,affiliation,code,address,phone,website").limit(1).maybeSingle(),
         sb.from("evidence_records").select("id", { count: "exact", head: true }),
-        sb.from("tasks").select("id,title,status,due_at,priority,description").order("due_at", { ascending: true }).limit(8),
-        sb.from("tasks").select("id", { count: "exact", head: true }),
-        sb.from("indicators").select("id,code,title_th,standard_id,weight,target_score").order("sort_order").limit(15),
-        sb.from("indicators").select("id", { count: "exact", head: true }),
+        sb
+          .from("evidence_records")
+          .select("id,description,file_path,academic_year,evidence_links(indicators(code))"),
+        sb.from("tasks").select("id,title,status,due_at,priority,description").order("due_at", { ascending: true }).limit(50),
+        sb.from("indicators").select("id,code,title_th,standard_id,weight,target_score").order("sort_order"),
         sb.from("academic_years").select("year, is_active").order("year", { ascending: false }),
-        sb.from("evaluations").select("self_score, status"),
+        sb.from("evaluation_cycles").select("id, title"),
+        sb.from("evaluations").select("evaluation_cycle_id, self_score, status, indicators(code)"),
       ]);
 
       const firstError =
         schoolsRes.error ||
         evidenceRes.error ||
         tasksRes.error ||
-        tasksCountRes.error ||
-        indicatorsRes.error ||
-        indicatorsCountRes.error;
+        indicatorsRes.error;
 
       if (firstError) {
         console.warn("Supabase live read message (using clean initial state):", firstError.message);
@@ -165,31 +195,60 @@ export default function DashboardPage() {
       if (typeof evidenceRes.count === "number") {
         setEvidenceCount(evidenceRes.count);
       }
+      if (evidenceListRes.data) {
+        const parsedEv = (
+          evidenceListRes.data as Array<{
+            description?: string | null;
+            file_path?: string | null;
+            academic_year?: string | null;
+            evidence_links?: Array<{ indicators?: { code?: string } | null }> | null;
+          }>
+        ).map((item) => {
+          const tag = item.description?.match(/\[ตัวชี้วัด:\s*([^\]]+)\]/)?.[1]?.trim();
+          const pathPart = item.file_path?.split("/")?.[1];
+          const code =
+            item.evidence_links?.[0]?.indicators?.code ||
+            tag ||
+            (pathPart && /^(\d+\.\d+|ปฐมวัย-\d+\.\d+)$/.test(pathPart) ? pathPart : undefined);
+          return { code, academic_year: item.academic_year };
+        });
+        setLiveEvidenceRows(parsedEv);
+      }
       if (tasksRes.data) {
         setTasks(tasksRes.data as Task[]);
       }
-      if (typeof tasksCountRes.count === "number") {
-        setTaskCount(tasksCountRes.count);
-      }
       if (indicatorsRes.data && indicatorsRes.data.length > 0) {
-        setIndicators(indicatorsRes.data as Indicator[]);
-      }
-      if (typeof indicatorsCountRes.count === "number" && indicatorsCountRes.count > 0) {
-        setIndicatorCount(indicatorsCountRes.count);
+        setDbIndicators(indicatorsRes.data as Indicator[]);
       }
 
-      // Live calculation of evaluations summary for dashboard analytics
       if (evaluationsRes?.data && evaluationsRes.data.length > 0) {
-        const summary = { excellent: 0, good: 0, medium: 0, fair: 0, needsWork: 0 };
-        evaluationsRes.data.forEach((row: { self_score?: number | string | null }) => {
-          const s = row.self_score ? Math.round(Number(row.self_score)) : 0;
-          if (s >= 5) summary.excellent += 1;
-          else if (s === 4) summary.good += 1;
-          else if (s === 3) summary.medium += 1;
-          else if (s === 2) summary.fair += 1;
-          else if (s === 1) summary.needsWork += 1;
+        const earlyCycleIds = new Set(
+          (cyclesRes?.data ?? [])
+            .filter((c: { title?: string }) => c.title?.includes("ปฐมวัย"))
+            .map((c: { id: string }) => c.id)
+        );
+        const basicScores: Record<string, { score: number; status: string }> = {};
+        const earlyScores: Record<string, { score: number; status: string }> = {};
+
+        (
+          evaluationsRes.data as unknown as Array<{
+            evaluation_cycle_id: string;
+            self_score?: number | string | null;
+            status?: string | null;
+            indicators?: { code?: string } | null;
+          }>
+        ).forEach((row) => {
+          const rawCode = row.indicators?.code;
+          if (!rawCode) return;
+          const score = row.self_score ? Math.round(Number(row.self_score)) : 0;
+          const st = row.status || "draft";
+          if (rawCode.startsWith("ปฐมวัย-") || earlyCycleIds.has(row.evaluation_cycle_id)) {
+            earlyScores[rawCode.replace(/^ปฐมวัย-/, "")] = { score, status: st };
+          } else {
+            basicScores[rawCode] = { score, status: st };
+          }
         });
-        setEvaluationsSummary(summary);
+        setLiveEvalScores({ basic: basicScores, early: earlyScores });
       }
 
       // Dynamic academic years from academic_years table
@@ -249,6 +308,7 @@ export default function DashboardPage() {
 
   useEffect(() => {
     // 1. Check URL parameters on mount and listen to popstate (browser back/forward)
+    let popstateCleanup: (() => void) | undefined;
     if (typeof window !== "undefined") {
       const applyUrlParams = () => {
         const params = new URLSearchParams(window.location.search);
@@ -256,6 +316,7 @@ export default function DashboardPage() {
         const yearParam = params.get("year");
         const VALID_MENUS = [
           "หน้าหลัก",
+          "วงจร QA & นโยบาย",
           "มาตรฐานและตัวชี้วัด",
           "คลังหลักฐาน",
           "ผลการประเมิน",
@@ -274,6 +335,7 @@ export default function DashboardPage() {
 
       applyUrlParams();
       window.addEventListener("popstate", applyUrlParams);
+      popstateCleanup = () => window.removeEventListener("popstate", applyUrlParams);
 
       // Check invite or reset tokens in URL hash
       const authParams = new URLSearchParams(window.location.hash.slice(1));
@@ -297,7 +359,9 @@ export default function DashboardPage() {
 
     if (!sb) {
       setLoadState("mock");
-      return;
+      return () => {
+        popstateCleanup?.();
+      };
     }
 
     const fetchUserRole = async (currentUser: User, sbClient: SupabaseClient) => {
@@ -348,7 +412,10 @@ export default function DashboardPage() {
       }
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      popstateCleanup?.();
+      subscription.unsubscribe();
+    };
   }, [loadData]);
 
   // Auth Handlers
@@ -427,6 +494,148 @@ export default function DashboardPage() {
     }
   }
 
+  // Compute enriched indicators, readiness, and KPI summaries dynamically by schoolYear & selectedLevel
+  const dashboardComputed = useMemo(() => {
+    void evalRefreshTick;
+    const localBasic = loadLocalEvaluations(schoolYear, "basic");
+    const localEarly = loadLocalEvaluations(schoolYear, "early");
+
+    const dbUuidByCode = new Map<string, string>();
+    dbIndicators.forEach((d) => dbUuidByCode.set(d.code, d.id));
+
+    const yearEvCounts: Record<string, number> = {};
+    let yearTotalEvidence = 0;
+    liveEvidenceRows.forEach((ev) => {
+      if (!ev.academic_year || ev.academic_year === schoolYear) {
+        yearTotalEvidence += 1;
+        if (ev.code) {
+          yearEvCounts[ev.code] = (yearEvCounts[ev.code] || 0) + 1;
+        }
+      }
+    });
+
+    const enrichedBasic: Indicator[] = buildBaseBasicIndicators().map((base) => {
+      const local = localBasic[base.code];
+      const live = liveEvalScores.basic[base.code];
+      const score = live?.score || local?.selfScore || 0;
+      const rawSt = live?.status || local?.status;
+      const evCount = yearEvCounts[base.code] || 0;
+      return {
+        ...base,
+        id: dbUuidByCode.get(base.code) || base.id,
+        evaluation_score: score,
+        quality_level: scoreToQualityLabel(score),
+        evidence_count: evCount,
+        status:
+          score > 0
+            ? rawSt === "submitted" || rawSt === "verified" || rawSt === "approved"
+              ? "completed"
+              : "pending_review"
+            : "not_started",
+      };
+    });
+
+    const enrichedEarly: Indicator[] = buildBaseEarlyIndicators().map((base) => {
+      const clean = base.code.replace(/^ปฐมวัย-/, "");
+      const local = localEarly[clean];
+      const live = liveEvalScores.early[clean];
+      const score = live?.score || local?.selfScore || 0;
+      const rawSt = live?.status || local?.status;
+      const evCount = yearEvCounts[base.code] || 0;
+      return {
+        ...base,
+        id: dbUuidByCode.get(base.code) || base.id,
+        evaluation_score: score,
+        quality_level: scoreToQualityLabel(score),
+        evidence_count: evCount,
+        status:
+          score > 0
+            ? rawSt === "submitted" || rawSt === "verified" || rawSt === "approved"
+              ? "completed"
+              : "pending_review"
+            : "not_started",
+      };
+    });
+
+    const activeIndicators =
+      selectedLevel === "ปฐมวัย"
+        ? enrichedEarly
+        : selectedLevel === "ทุกระดับ"
+        ? [...enrichedBasic, ...enrichedEarly]
+        : enrichedBasic;
+
+    const summary = { excellent: 0, good: 0, medium: 0, fair: 0, needsWork: 0, unrated: 0 };
+    activeIndicators.forEach((ind) => {
+      const s = ind.evaluation_score ?? 0;
+      if (s >= 5) summary.excellent += 1;
+      else if (s === 4) summary.good += 1;
+      else if (s === 3) summary.medium += 1;
+      else if (s === 2) summary.fair += 1;
+      else if (s === 1) summary.needsWork += 1;
+      else summary.unrated += 1;
+    });
+
+    const calcReadiness = (list: Indicator[]) => {
+      if (!list.length) return 0;
+      const pts = list.reduce((acc, item) => {
+        const evalPt = (item.evaluation_score ?? 0) > 0 ? 0.5 : 0;
+        const evPt = Math.min(0.5, ((item.evidence_count ?? 0) / 2) * 0.5);
+        return acc + evalPt + evPt;
+      }, 0);
+      return Math.round((pts / list.length) * 100);
+    };
+
+    const pendingTasks = tasks.filter((t) => t.status !== "completed");
+    const nowMs = Date.now();
+    const overdueTasks = pendingTasks.filter(
+      (t) => t.due_at && new Date(t.due_at).getTime() < nowMs
+    );
+
+    return {
+      allIndicatorsForDropdowns: [...enrichedBasic, ...enrichedEarly],
+      activeIndicators,
+      indicatorCount: activeIndicators.length,
+      pendingEvalCount: summary.unrated,
+      effectiveEvidenceCount: liveEvidenceRows.length > 0 ? yearTotalEvidence : evidenceCount,
+      pendingTaskCount: pendingTasks.length,
+      overdueTaskCount: overdueTasks.length,
+      evaluationsSummary: summary,
+      readinessByLevel: {
+        earlyPercent: calcReadiness(enrichedEarly),
+        basicPercent: calcReadiness(enrichedBasic),
+      },
+    };
+  }, [
+    schoolYear,
+    selectedLevel,
+    dbIndicators,
+    liveEvidenceRows,
+    liveEvalScores,
+    evidenceCount,
+    tasks,
+    evalRefreshTick,
+  ]);
+
+  const handleNavigateToEvidence = useCallback(
+    (code?: string, level?: "early" | "basic") => {
+      setEvidenceDeepLink({ code: code ?? null, level });
+      handleSelectMenu("คลังหลักฐาน");
+    },
+    [handleSelectMenu]
+  );
+
+  const handleNavigateToEvaluations = useCallback(
+    (opts?: { standardId?: string; code?: string; level?: "early" | "basic" }) => {
+      setEvalDeepLink({
+        standardId: opts?.standardId ?? null,
+        code: opts?.code ?? null,
+        level: opts?.level,
+      });
+      handleSelectMenu("ผลการประเมิน");
+    },
+    [handleSelectMenu]
+  );
+
   return (
     <main className="app-shell">
       {/* Sidebar Navigation */}
@@ -456,8 +665,21 @@ export default function DashboardPage() {
           onSignOut={handleSignOut}
           onOpenLogin={() => setShowLogin(true)}
           onOpenChangePassword={() => setShowChangePassword(true)}
-          notificationCount={tasks.filter((t) => t.status !== "completed").length}
+          notificationCount={dashboardComputed.pendingTaskCount}
           onNotificationClick={() => handleSelectMenu("งานติดตาม")}
+          tasks={tasks}
+          onQuickNavigate={(menu, options) => {
+            if (menu === "คลังหลักฐาน") {
+              handleNavigateToEvidence(options?.indicatorCode, options?.level);
+            } else if (menu === "ผลการประเมิน") {
+              handleNavigateToEvaluations({
+                code: options?.indicatorCode,
+                level: options?.level,
+              });
+            } else {
+              handleSelectMenu(menu);
+            }
+          }}
         />
 
         <div className="content">
@@ -478,38 +700,68 @@ export default function DashboardPage() {
                 onRefresh={() => client && void loadData(client)}
               />
 
+              <EcosystemProgressWidget
+                academicYear={schoolYear}
+                refreshTick={evalRefreshTick}
+                onOpenEcosystem={() => handleSelectMenu("วงจร QA & นโยบาย")}
+              />
+
               <StatGrid
-                indicatorCount={indicatorCount}
-                evidenceCount={evidenceCount}
-                taskCount={taskCount}
+                indicatorCount={dashboardComputed.indicatorCount}
+                evidenceCount={dashboardComputed.effectiveEvidenceCount}
+                pendingCount={dashboardComputed.pendingEvalCount}
+                taskCount={dashboardComputed.pendingTaskCount}
+                overdueTaskCount={dashboardComputed.overdueTaskCount}
               />
 
               <AnalyticsGrid
-                totalIndicators={indicatorCount}
-                evaluationsSummary={evaluationsSummary}
+                totalIndicators={dashboardComputed.indicatorCount}
+                assessmentScope={assessmentScope}
+                readinessByLevel={dashboardComputed.readinessByLevel}
+                evaluationsSummary={dashboardComputed.evaluationsSummary}
               />
 
               <IndicatorsTable
-                indicators={indicators}
+                indicators={dashboardComputed.activeIndicators}
+                selectedLevel={selectedLevel}
                 loadState={loadState}
                 hasUser={Boolean(user)}
                 onViewAll={() => handleSelectMenu("มาตรฐานและตัวชี้วัด")}
+                onQuickAttachEvidence={(code, isEarly) =>
+                  handleNavigateToEvidence(code, isEarly ? "early" : "basic")
+                }
+                onQuickEvaluate={(code, isEarly) =>
+                  handleNavigateToEvaluations({ code, level: isEarly ? "early" : "basic" })
+                }
                 query={query}
               />
 
               <TasksWidget
-                tasks={tasks}
+                tasks={tasks.slice(0, 8)}
                 onViewAllTasks={() => handleSelectMenu("งานติดตาม")}
               />
             </>
           )}
 
+          {activeMenu === "วงจร QA & นโยบาย" && (
+            <EcosystemPlanModule
+              school={school}
+              user={user}
+              client={client}
+              academicYear={schoolYear}
+              onNavigateMenu={(menu) => handleSelectMenu(menu)}
+              onEcosystemUpdated={() => setEvalRefreshTick((t) => t + 1)}
+            />
+          )}
+
           {activeMenu === "มาตรฐานและตัวชี้วัด" && (
             <StandardsModule
-              indicators={indicators}
+              indicators={dashboardComputed.allIndicatorsForDropdowns}
               onBack={() => handleSelectMenu("หน้าหลัก")}
-              onNavigateToEvaluations={() => handleSelectMenu("ผลการประเมิน")}
-              onNavigateToEvidence={() => handleSelectMenu("คลังหลักฐาน")}
+              onNavigateToEvaluations={(standardId, level) =>
+                handleNavigateToEvaluations({ standardId, level })
+              }
+              onNavigateToEvidence={(code, level) => handleNavigateToEvidence(code, level)}
             />
           )}
 
@@ -518,9 +770,15 @@ export default function DashboardPage() {
               school={school}
               user={user}
               client={client}
-              indicators={indicators}
+              indicators={dashboardComputed.allIndicatorsForDropdowns}
               academicYear={schoolYear}
-              onEvidenceCountChange={(count) => setEvidenceCount(count)}
+              initialIndicatorCode={evidenceDeepLink.code}
+              initialLevel={evidenceDeepLink.level}
+              onClearInitialFilter={() => setEvidenceDeepLink({})}
+              onEvidenceCountChange={(count) => {
+                setEvidenceCount(count);
+                if (client) void loadData(client);
+              }}
             />
           )}
 
@@ -529,9 +787,16 @@ export default function DashboardPage() {
               school={school}
               user={user}
               client={client}
-              indicators={indicators}
+              indicators={dashboardComputed.allIndicatorsForDropdowns}
               academicYear={schoolYear}
-              onNavigateToEvidence={() => handleSelectMenu("คลังหลักฐาน")}
+              initialStandardId={evalDeepLink.standardId}
+              initialIndicatorCode={evalDeepLink.code}
+              initialLevel={evalDeepLink.level}
+              onNavigateToEvidence={(code, level) => handleNavigateToEvidence(code, level)}
+              onEvaluationsSaved={() => {
+                setEvalRefreshTick((t) => t + 1);
+                if (client) void loadData(client);
+              }}
             />
           )}
 
@@ -541,7 +806,7 @@ export default function DashboardPage() {
               school={school}
               user={user}
               client={client}
-              indicators={indicators}
+              indicators={dashboardComputed.allIndicatorsForDropdowns}
               onTasksChange={() => client && void loadData(client)}
             />
           )}
@@ -550,6 +815,7 @@ export default function DashboardPage() {
             <ReportsModule
               school={school}
               academicYear={schoolYear}
+              client={client}
             />
           )}
 

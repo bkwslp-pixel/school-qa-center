@@ -12,6 +12,9 @@ import {
   AlertCircle,
   Loader2,
   Clock,
+  Pencil,
+  Download,
+  AlertTriangle,
 } from "lucide-react";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { getSupabase } from "@/lib/supabase";
@@ -58,6 +61,7 @@ export function TasksModule({
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [showNewModal, setShowNewModal] = useState(false);
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
 
   // Form states
   const [newTitle, setNewTitle] = useState("");
@@ -111,6 +115,7 @@ export function TasksModule({
           id: t.id,
           school_id: t.school_id,
           indicator_id: t.indicator_id,
+          indicator_code: t.indicators?.code ?? null,
           assignee_id: t.assignee_id,
           assignee_name:
             t.profiles?.full_name ||
@@ -178,7 +183,69 @@ export function TasksModule({
     }
   };
 
-  // Create Task
+  // Open Edit Modal pre-populated with task data
+  const handleOpenEditTask = (task: Task) => {
+    setEditingTask(task);
+    setNewTitle(task.title);
+    setNewDescription(
+      task.description?.replace(/^ผู้รับผิดชอบ:\s*.+$/, "").trim() || ""
+    );
+    setNewPriority(task.priority);
+    setNewAssignee(task.assignee_name || "ฝ่ายวิชาการ / คณะทำงานประกันคุณภาพ");
+    setSelectedIndicatorCode(task.indicator_code || "");
+    if (task.due_at) {
+      try {
+        setNewDueDate(new Date(task.due_at).toISOString().split("T")[0]);
+      } catch {
+        setNewDueDate("");
+      }
+    } else {
+      setNewDueDate("");
+    }
+    setShowNewModal(true);
+  };
+
+  // Export Tasks to Excel-compatible UTF-8 CSV
+  const handleExportTasksCSV = () => {
+    if (!tasks.length) {
+      showToast("ยังไม่มีรายการงานในระบบสำหรับส่งออก", "warning");
+      return;
+    }
+    const esc = (v: string) => `"${v.replace(/"/g, '""').replace(/\r?\n/g, " ")}"`;
+    const rows: string[][] = [
+      [
+        "ลำดับ",
+        "ชื่องานติดตามประกันคุณภาพ",
+        "ผู้รับผิดชอบ",
+        "ตัวชี้วัด",
+        "ความสำคัญ",
+        "กำหนดส่ง",
+        "สถานะ",
+      ],
+      ...tasks.map((t, i) => [
+        String(i + 1),
+        esc(t.title),
+        esc(t.assignee_name || "คณะทำงานประกันคุณภาพ"),
+        esc(t.indicator_code || "-"),
+        t.priority === "urgent" ? "เร่งด่วน" : t.priority === "high" ? "สูง" : "ปกติ",
+        esc(fmtDate(t.due_at)),
+        t.status === "completed" ? "เสร็จสิ้นแล้ว" : isTaskOverdue(t) ? "เลยกำหนดส่ง" : "กำลังดำเนินการ",
+      ]),
+    ];
+    const csv = "\uFEFF" + rows.map((r) => r.join(",")).join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `รายงานงานติดตามประกันคุณภาพ_${new Date().toISOString().split("T")[0]}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast("ส่งออกรายการงานติดตามเป็นไฟล์ Excel (CSV) เรียบร้อยแล้ว", "success", "ส่งออกสำเร็จ");
+  };
+
+  // Create or Update Task
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
@@ -188,12 +255,63 @@ export function TasksModule({
 
     try {
       const dueTimestamp = newDueDate ? `${newDueDate}T23:59:59+07:00` : null;
+      const isUuid = (val?: string | null) =>
+        Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
 
-      // Find indicator_id if selected
+      // Find indicator_id if selected and valid UUID
       let indicatorId: string | null = null;
       if (selectedIndicatorCode && indicators) {
         const found = indicators.find((i) => i.code === selectedIndicatorCode);
-        if (found) indicatorId = found.id;
+        if (found && isUuid(found.id)) indicatorId = found.id;
+      }
+
+      const composedDesc = newDescription.trim()
+        ? `${newDescription.trim()} (ผู้รับผิดชอบ: ${newAssignee.trim()})`
+        : `ผู้รับผิดชอบ: ${newAssignee.trim()}`;
+
+      if (editingTask) {
+        if (sb && isUuid(editingTask.id)) {
+          const { error } = await sb
+            .from("tasks")
+            .update({
+              title: newTitle.trim(),
+              description: composedDesc,
+              priority: newPriority,
+              due_at: dueTimestamp,
+              indicator_id: indicatorId,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", editingTask.id);
+
+          if (error) {
+            throw new Error("บันทึกการแก้ไขงานไม่สำเร็จ: " + error.message);
+          }
+          await fetchTasks();
+        } else {
+          setTasks((prev) =>
+            prev.map((t) =>
+              t.id === editingTask.id
+                ? {
+                    ...t,
+                    title: newTitle.trim(),
+                    description: composedDesc,
+                    priority: newPriority,
+                    due_at: dueTimestamp,
+                    assignee_name: newAssignee.trim(),
+                    indicator_code: selectedIndicatorCode || null,
+                  }
+                : t
+            )
+          );
+        }
+
+        showToast(`แก้ไขงาน "${newTitle.trim()}" เรียบร้อยแล้ว`, "success", "อัปเดตสำเร็จ");
+        if (onTasksChange) onTasksChange();
+        setEditingTask(null);
+        setNewTitle("");
+        setNewDescription("");
+        setShowNewModal(false);
+        return;
       }
 
       if (sb) {
@@ -208,13 +326,13 @@ export function TasksModule({
           assignee_id?: string;
         } = {
           title: newTitle.trim(),
-          description: newDescription.trim() || `ผู้รับผิดชอบ: ${newAssignee}`,
+          description: composedDesc,
           priority: newPriority,
           status: "in_progress",
           due_at: dueTimestamp,
         };
 
-        if (school?.id) taskData.school_id = school.id;
+        if (isUuid(school?.id) && school?.id) taskData.school_id = school.id;
         if (indicatorId) taskData.indicator_id = indicatorId;
         if (user?.id) taskData.assignee_id = user.id;
 
@@ -332,6 +450,9 @@ export function TasksModule({
     }
   };
 
+  const isTaskOverdue = (t: Task) =>
+    Boolean(t.status !== "completed" && t.due_at && new Date(t.due_at).getTime() < Date.now());
+
   const filtered = tasks.filter((t) => {
     const searchLower = (search ?? "").trim().toLowerCase();
     const matchesSearch =
@@ -343,6 +464,8 @@ export function TasksModule({
     const matchesStatus =
       statusFilter === "all"
         ? true
+        : statusFilter === "overdue"
+        ? isTaskOverdue(t)
         : statusFilter === "urgent"
         ? t.priority === "urgent" || t.priority === "high"
         : t.status === statusFilter;
@@ -353,6 +476,7 @@ export function TasksModule({
   const inProgressCount = tasks.filter((t) => t.status !== "completed").length;
   const completedCount = tasks.filter((t) => t.status === "completed").length;
   const urgentCount = tasks.filter((t) => t.priority === "urgent" || t.priority === "high").length;
+  const overdueCount = tasks.filter((t) => isTaskOverdue(t)).length;
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
@@ -370,13 +494,35 @@ export function TasksModule({
             </p>
           </div>
 
-          <button
-            className="primary-button"
-            style={{ display: "flex", alignItems: "center", gap: 8 }}
-            onClick={() => setShowNewModal(true)}
-          >
-            <Plus size={16} /> สร้างภารกิจงานใหม่
-          </button>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="primary-button"
+              style={{
+                background: "rgba(255, 255, 255, 0.14)",
+                border: "1px solid rgba(255, 255, 255, 0.25)",
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+              }}
+              onClick={handleExportTasksCSV}
+            >
+              <Download size={15} /> ส่งออก Excel (CSV)
+            </button>
+
+            <button
+              className="primary-button"
+              style={{ display: "flex", alignItems: "center", gap: 8 }}
+              onClick={() => {
+                setEditingTask(null);
+                setNewTitle("");
+                setNewDescription("");
+                setShowNewModal(true);
+              }}
+            >
+              <Plus size={16} /> สร้างภารกิจงานใหม่
+            </button>
+          </div>
         </div>
       </div>
 
@@ -417,6 +563,7 @@ export function TasksModule({
             {[
               { id: "all", label: `ทั้งหมด (${tasks.length})` },
               { id: "in_progress", label: `กำลังดำเนินงาน (${inProgressCount})` },
+              ...(overdueCount > 0 ? [{ id: "overdue", label: `เลยกำหนดส่ง (${overdueCount})` }] : []),
               { id: "urgent", label: `ด่วน/สำคัญ (${urgentCount})` },
               { id: "completed", label: `เสร็จสิ้นแล้ว (${completedCount})` },
             ].map((tab) => (
@@ -466,6 +613,7 @@ export function TasksModule({
         <div style={{ display: "grid", gap: 10 }}>
           {filtered.map((task) => {
             const isDone = task.status === "completed";
+            const isOverdue = isTaskOverdue(task);
             const isUrgent = task.priority === "urgent" || task.priority === "high";
             const isBusy = busyId === task.id;
 
@@ -527,9 +675,51 @@ export function TasksModule({
                           : "งานปกติ"}
                       </span>
 
-                      <span style={{ fontSize: 12, color: "var(--muted)", display: "flex", alignItems: "center", gap: 4 }}>
+                      <span
+                        style={{
+                          fontSize: 12,
+                          color: isOverdue ? "#dc2626" : "var(--muted)",
+                          fontWeight: isOverdue ? 700 : 400,
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 4,
+                        }}
+                      >
                         <Calendar size={13} /> กำหนดส่ง: {fmtDate(task.due_at)}
                       </span>
+
+                      {isOverdue && (
+                        <span
+                          style={{
+                            fontSize: 11,
+                            padding: "2px 7px",
+                            borderRadius: 10,
+                            fontWeight: 700,
+                            background: "#fee2e2",
+                            color: "#b91c1c",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 3,
+                          }}
+                        >
+                          <AlertTriangle size={12} /> เลยกำหนดส่ง
+                        </span>
+                      )}
+
+                      {task.indicator_code && (
+                        <span
+                          style={{
+                            fontSize: 11,
+                            padding: "2px 7px",
+                            borderRadius: 6,
+                            fontWeight: 600,
+                            background: "#f1f5f9",
+                            color: "#334155",
+                          }}
+                        >
+                          ตัวชี้วัด {task.indicator_code}
+                        </span>
+                      )}
                     </div>
 
                     <strong
@@ -573,6 +763,26 @@ export function TasksModule({
                   </button>
 
                   <button
+                    type="button"
+                    onClick={() => handleOpenEditTask(task)}
+                    disabled={isBusy}
+                    style={{
+                      background: "#f8fafc",
+                      border: "1px solid #cbd5e1",
+                      color: "#334155",
+                      borderRadius: 6,
+                      padding: "5px 8px",
+                      fontSize: 11,
+                      cursor: "pointer",
+                      display: "grid",
+                      placeItems: "center",
+                    }}
+                    title="แก้ไขรายละเอียดภารกิจงาน"
+                  >
+                    <Pencil size={13} />
+                  </button>
+
+                  <button
                     onClick={() => handleDeleteTask(task)}
                     disabled={isBusy}
                     style={{
@@ -597,11 +807,18 @@ export function TasksModule({
         </div>
       )}
 
-      {/* New Task Modal */}
+      {/* New / Edit Task Modal */}
       {showNewModal && (
-        <div className="modal-backdrop" role="presentation" onClick={() => setShowNewModal(false)}>
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={() => {
+            setShowNewModal(false);
+            setEditingTask(null);
+          }}
+        >
           <div className="login-modal" style={{ width: "min(100%, 500px)" }} onClick={(e) => e.stopPropagation()}>
-            <h2 id="modal-title">สร้างงานประกันคุณภาพใหม่</h2>
+            <h2 id="modal-title">{editingTask ? "แก้ไขรายละเอียดงานประกันคุณภาพ" : "สร้างงานประกันคุณภาพใหม่"}</h2>
             <p>มอบหมายงานจัดเตรียมเอกสารหรือติดตามการประเมิน โรงเรียนเทศบาล ๑ บ้านกลาง</p>
 
             <form onSubmit={handleCreateTask}>

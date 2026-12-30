@@ -57,12 +57,14 @@ export interface Indicator {
   evidence_count?: number;
   responsible_person?: string;
   status?: "not_started" | "pending_review" | "completed";
+  education_level?: "early_childhood" | "basic_education";
 }
 
 export interface Task {
   id: string;
   school_id?: string;
   indicator_id?: string | null;
+  indicator_code?: string | null;
   assignee_id?: string | null;
   assignee_name?: string | null;
   title: string;
@@ -95,6 +97,9 @@ export interface Evaluation {
   id: string;
   evaluation_cycle_id: string;
   indicator_id: string;
+  indicator_code?: string | null;
+  education_level?: "early" | "basic" | string | null;
+  academic_year?: string | null;
   evaluator_id?: string | null;
   self_score: number;
   evaluated_score?: number | null;
@@ -102,6 +107,8 @@ export interface Evaluation {
   strengths?: string | null;
   weaknesses?: string | null;
   improvement_plan?: string | null;
+  risk_assessment?: string | null;
+  best_practice_note?: string | null;
   status: "draft" | "submitted" | "verified" | "approved";
   evaluated_at?: string | null;
 }
@@ -110,6 +117,7 @@ export interface Profile {
   id: string;
   school_id?: string | null;
   full_name: string;
+  email?: string | null;
   position?: string | null;
   department?: string | null;
   phone?: string | null;

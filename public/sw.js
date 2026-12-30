@@ -1,4 +1,4 @@
-const CACHE_NAME = "qa-bkms1-cache-v3";
+const CACHE_NAME = "qa-bkms1-cache-v4";
 const STATIC_ASSETS = [
   "/manifest.json",
   "/logo.png",

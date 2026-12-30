@@ -11,7 +11,7 @@ export default function NotFound() {
         justifyContent: "center",
         background: "linear-gradient(135deg, #0f172a 0%, #1e293b 100%)",
         padding: "20px",
-        fontFamily: "'Prompt', sans-serif",
+        fontFamily: '"IBM Plex Sans Thai", Tahoma, sans-serif',
       }}
     >
       <div

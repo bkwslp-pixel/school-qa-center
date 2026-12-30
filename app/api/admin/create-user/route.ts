@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
+const VALID_ROLES = ["admin", "school_leadership", "teacher", "external_evaluator"] as const;
+
 export async function POST(req: Request) {
   try {
     const body = await req.json();
@@ -13,6 +15,13 @@ export async function POST(req: Request) {
       role = "teacher",
       schoolId,
     } = body;
+
+    if (!VALID_ROLES.includes(role)) {
+      return NextResponse.json(
+        { error: "บทบาทผู้ใช้งาน (Role) ไม่ถูกต้องตามนโยบายความปลอดภัย" },
+        { status: 400 }
+      );
+    }
 
     if (!email || !password || !fullName) {
       return NextResponse.json(
@@ -187,9 +196,9 @@ export async function POST(req: Request) {
     }
 
     // 2. If no service role key, call the RPC function admin_create_personnel
+    // IMPORTANT: Use authClient (which carries caller's Bearer JWT) because anon execution is revoked!
     if (anonKey) {
-      const sbClient = createClient(supabaseUrl, anonKey);
-      const { data: rpcData, error: rpcErr } = await sbClient.rpc(
+      const { data: rpcData, error: rpcErr } = await authClient.rpc(
         "admin_create_personnel",
         {
           p_email: email.trim().toLowerCase(),
@@ -210,7 +219,7 @@ export async function POST(req: Request) {
           return NextResponse.json(
             {
               error:
-                "ยังไม่ได้ติดตั้งฟังก์ชันสร้างผู้ใช้ใน Supabase หรือยังไม่ได้ตั้งค่า SUPABASE_SERVICE_ROLE_KEY ใน Vercel\n\nวิธีแก้ไขที่แนะนำ:\n1. ไปที่ Supabase Project Settings -> API แล้วคัดลอก service_role secret key\n2. ไปที่ Vercel Settings -> Environment Variables แล้วเพิ่ม SUPABASE_SERVICE_ROLE_KEY\n3. หรือนำคำสั่ง SQL จากไฟล์ 202610200001_admin_create_personnel.sql ไปรันใน Supabase SQL Editor",
+                "ยังไม่ได้ติดตั้งฟังก์ชันสร้างผู้ใช้ใน Supabase หรือยังไม่ได้ตั้งค่า SUPABASE_SERVICE_ROLE_KEY ใน Vercel\n\nวิธีแก้ไขที่แนะนำ:\n1. ไปที่ Supabase Project Settings -> API แล้วคัดลอก service_role secret key\n2. ไปที่ Vercel Settings -> Environment Variables แล้วเพิ่ม SUPABASE_SERVICE_ROLE_KEY\n3. หรือนำคำสั่ง SQL จากไฟล์ 202610230001_secure_admin_create_personnel.sql ไปรันใน Supabase SQL Editor",
             },
             { status: 400 }
           );

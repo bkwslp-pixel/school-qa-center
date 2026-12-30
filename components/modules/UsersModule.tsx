@@ -19,6 +19,7 @@ import {
   Key,
   ExternalLink,
   Info,
+  Pencil,
 } from "lucide-react";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { getSupabase } from "@/lib/supabase";
@@ -95,6 +96,14 @@ export function UsersModule({
   const [copied, setCopied] = useState(false);
   const [alertMsg, setAlertMsg] = useState<{ text: string; type: "success" | "error" } | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Edit existing user profile & role modal state
+  const [editingUser, setEditingUser] = useState<Profile | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editPosition, setEditPosition] = useState("");
+  const [editDepartment, setEditDepartment] = useState("");
+  const [editRole, setEditRole] = useState<UserRoleType>("teacher");
+  const [savingEdit, setSavingEdit] = useState(false);
 
   // Dynamic Site URL detection
   const getSiteUrl = useCallback(() => {
@@ -428,6 +437,97 @@ export function UsersModule({
       });
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleOpenEditUser = (u: Profile) => {
+    setEditingUser(u);
+    setEditName(u.full_name || "");
+    setEditPosition(u.position || "ครูผู้สอน");
+    setEditDepartment(u.department || "กลุ่มบริหารงานวิชาการ");
+    setEditRole(u.role || "teacher");
+  };
+
+  const handleSaveEditUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser || !editName.trim()) return;
+
+    setSavingEdit(true);
+    try {
+      const isUuid = (val?: string | null) =>
+        Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
+
+      if (sb && isUuid(editingUser.id)) {
+        // 1. Update profile (try standard schema, fallback to user_id/display_name schema)
+        const { error: profErr } = await sb
+          .from("profiles")
+          .update({
+            full_name: editName.trim(),
+            position: editPosition.trim() || "ครูผู้สอน",
+            department: editDepartment.trim() || "กลุ่มบริหารงานวิชาการ",
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", editingUser.id);
+
+        if (profErr) {
+          await sb
+            .from("profiles")
+            .update({ display_name: editName.trim() })
+            .eq("user_id", editingUser.id);
+        }
+
+        // 2. Update role in user_roles
+        let targetSchoolId = isUuid(school?.id) ? school!.id : null;
+        if (!targetSchoolId) {
+          const { data: sch } = await sb.from("schools").select("id").limit(1).maybeSingle();
+          if (sch?.id && isUuid(sch.id)) targetSchoolId = sch.id;
+        }
+
+        if (targetSchoolId) {
+          await sb
+            .from("user_roles")
+            .delete()
+            .eq("user_id", editingUser.id)
+            .eq("school_id", targetSchoolId);
+
+          const { error: roleErr } = await sb.from("user_roles").insert({
+            user_id: editingUser.id,
+            school_id: targetSchoolId,
+            role: editRole,
+          });
+          if (roleErr) {
+            throw new Error(`อัปเดตบทบาทสิทธิ์ไม่สำเร็จ: ${roleErr.message}`);
+          }
+        }
+
+        await fetchUsers();
+      } else {
+        setUserList((prev) =>
+          prev.map((u) =>
+            u.id === editingUser.id
+              ? {
+                  ...u,
+                  full_name: editName.trim(),
+                  position: editPosition.trim(),
+                  department: editDepartment.trim(),
+                  role: editRole,
+                }
+              : u
+          )
+        );
+      }
+
+      showToast(
+        `อัปเดตข้อมูลและสิทธิ์ของ "${editName.trim()}" เป็น ${getRoleLabel(editRole)} เรียบร้อยแล้ว`,
+        "success",
+        "บันทึกสิทธิ์สำเร็จ"
+      );
+      setEditingUser(null);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "ไม่สามารถบันทึกการแก้ไขสิทธิ์ได้";
+      showToast(msg, "error", "บันทึกไม่สำเร็จ");
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -907,7 +1007,28 @@ export function UsersModule({
                     <td>{userItem.department}</td>
                     <td>{getRoleBadge(userItem.role)}</td>
                     <td style={{ textAlign: "center" }}>
-                      <div style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+                      <div style={{ display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap", justifyContent: "center" }}>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditUser(userItem)}
+                          title="แก้ไขข้อมูลและบทบาทสิทธิ์"
+                          style={{
+                            background: "#f0fdf4",
+                            border: "1px solid #bbf7d0",
+                            color: "#15803d",
+                            borderRadius: 6,
+                            padding: "4px 8px",
+                            fontSize: 11,
+                            fontWeight: 600,
+                            cursor: "pointer",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 4,
+                          }}
+                        >
+                          <Pencil size={12} />
+                          <span>แก้ไขสิทธิ์</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleCopyUserLoginInfo(userItem)}
@@ -958,6 +1079,94 @@ export function UsersModule({
           </div>
         )}
       </div>
+
+      {/* Edit User Role & Profile Modal */}
+      {editingUser && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={() => !savingEdit && setEditingUser(null)}
+        >
+          <div
+            className="login-modal"
+            style={{ width: "min(100%, 460px)" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="edit-user-title">แก้ไขข้อมูลและสิทธิ์บุคลากร</h2>
+            <p>ปรับปรุงตำแหน่ง กลุ่มงาน และบทบาทสิทธิ์การเข้าถึง (RBAC)</p>
+
+            <form onSubmit={handleSaveEditUser}>
+              <label>
+                ชื่อ - สกุล <span style={{ color: "#d93838" }}>*</span>
+                <input
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  disabled={savingEdit}
+                />
+              </label>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                <label>
+                  ตำแหน่ง / วิทยฐานะ
+                  <input
+                    type="text"
+                    value={editPosition}
+                    onChange={(e) => setEditPosition(e.target.value)}
+                    disabled={savingEdit}
+                  />
+                </label>
+
+                <label>
+                  กลุ่มงาน / ฝ่าย
+                  <input
+                    type="text"
+                    value={editDepartment}
+                    onChange={(e) => setEditDepartment(e.target.value)}
+                    disabled={savingEdit}
+                  />
+                </label>
+              </div>
+
+              <label>
+                บทบาทและสิทธิ์ในระบบ (Role)
+                <select
+                  value={editRole}
+                  onChange={(e) => setEditRole(e.target.value as UserRoleType)}
+                  disabled={savingEdit}
+                >
+                  <option value="teacher">ครูผู้รับผิดชอบตัวชี้วัด (Teacher)</option>
+                  <option value="school_leadership">ผู้บริหารสถานศึกษา (School Leadership)</option>
+                  <option value="external_evaluator">ผู้ตรวจประเมินภายนอก (External Evaluator)</option>
+                  <option value="admin">ผู้ดูแลระบบ (Admin)</option>
+                </select>
+              </label>
+
+              <div style={{ display: "flex", gap: 10, marginTop: 14 }}>
+                <button
+                  type="submit"
+                  className="primary-button"
+                  style={{ flex: 1 }}
+                  disabled={savingEdit}
+                >
+                  {savingEdit ? <Loader2 size={16} className="spinner" /> : <CheckCircle2 size={16} />}
+                  บันทึกการเปลี่ยนแปลง
+                </button>
+                <button
+                  type="button"
+                  className="primary-button"
+                  style={{ background: "#e5edf7", color: "#324e75" }}
+                  onClick={() => setEditingUser(null)}
+                  disabled={savingEdit}
+                >
+                  ยกเลิก
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Invite Modal */}
       {showInviteModal && (

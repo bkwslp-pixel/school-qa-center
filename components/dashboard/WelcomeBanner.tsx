@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Image from "next/image";
 import { GraduationCap, Plus, Calendar } from "lucide-react";
+import { useNotification } from "@/components/ui/NotificationProvider";
 
 interface WelcomeBannerProps {
   levels: string[];
@@ -31,6 +32,7 @@ export function WelcomeBanner({
   setAssessmentScope,
   onRefresh,
 }: WelcomeBannerProps) {
+  const { showToast } = useNotification();
   const [showAddModal, setShowAddModal] = useState(false);
   const [newYearInput, setNewYearInput] = useState("");
   const [addingYear, setAddingYear] = useState(false);
@@ -44,7 +46,7 @@ export function WelcomeBanner({
     e.preventDefault();
     const cleanYear = newYearInput.trim();
     if (!cleanYear || !/^\d{4}$/.test(cleanYear)) {
-      alert("กรุณากรอกปีการศึกษาเป็นตัวเลข 4 หลัก เช่น 2568 หรือ 2570");
+      showToast("กรุณากรอกปีการศึกษาเป็นตัวเลข 4 หลัก เช่น 2568 หรือ 2570", "warning", "รูปแบบปีการศึกษาไม่ถูกต้อง");
       return;
     }
     setAddingYear(true);

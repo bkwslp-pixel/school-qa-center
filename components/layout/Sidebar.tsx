@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import {
-  Home, ClipboardCheck, FolderOpen, ChartNoAxesCombined,
+  Home, Workflow, ClipboardCheck, FolderOpen, ChartNoAxesCombined,
   Activity, FileText, Users, Settings, Cloud, X
 } from "lucide-react";
 import type { School } from "@/types/database";
@@ -22,6 +22,7 @@ interface SidebarProps {
 
 export const menuItems = [
   { label: "หน้าหลัก", icon: Home },
+  { label: "วงจร QA & นโยบาย", icon: Workflow },
   { label: "มาตรฐานและตัวชี้วัด", icon: ClipboardCheck },
   { label: "คลังหลักฐาน", icon: FolderOpen },
   { label: "ผลการประเมิน", icon: ChartNoAxesCombined },

@@ -30,6 +30,12 @@ import {
   type QAIndicatorDef,
   type QAStandardDef,
 } from "@/lib/qa-framework";
+import {
+  loadLocalEvaluations,
+  saveLocalEvaluations,
+  packImprovementFields,
+  unpackImprovementFields,
+} from "@/lib/evaluation-store";
 
 interface EvaluationsModuleProps {
   school?: School | null;
@@ -37,7 +43,11 @@ interface EvaluationsModuleProps {
   client?: SupabaseClient | null;
   indicators?: Indicator[];
   academicYear?: string;
-  onNavigateToEvidence?: (indicatorCode?: string) => void;
+  initialStandardId?: string | null;
+  initialIndicatorCode?: string | null;
+  initialLevel?: "early" | "basic";
+  onNavigateToEvidence?: (indicatorCode?: string, level?: "early" | "basic") => void;
+  onEvaluationsSaved?: () => void;
 }
 
 interface IndicatorEvaluationState {
@@ -76,23 +86,30 @@ function buildInitialState(indicators: QAIndicatorDef[]): IndicatorEvaluationSta
 }
 
 export function EvaluationsModule({
+  school,
   user,
   client,
   academicYear = "2567",
+  initialStandardId,
+  initialIndicatorCode,
+  initialLevel,
   onNavigateToEvidence,
+  onEvaluationsSaved,
 }: EvaluationsModuleProps) {
   const { showToast, showConfirm, showAlert } = useNotification();
   const sb = client ?? getSupabase();
 
   // Framework Level Tab: "early" (18 indicators) vs "basic" (16 indicators)
-  const [levelTab, setLevelTab] = useState<"early" | "basic">("basic");
+  const [levelTab, setLevelTab] = useState<"early" | "basic">(initialLevel ?? "basic");
 
   // Standards list based on active level
   const standardsList: QAStandardDef[] = useMemo(() => {
     return levelTab === "early" ? EARLY_CHILDHOOD_STANDARDS : BASIC_EDUCATION_STANDARDS;
   }, [levelTab]);
 
-  const [selectedStandardId, setSelectedStandardId] = useState<string>(standardsList[0].id);
+  const [selectedStandardId, setSelectedStandardId] = useState<string>(
+    initialStandardId || standardsList[0].id
+  );
 
   // Sync selected standard if out of bounds
   useEffect(() => {
@@ -110,9 +127,33 @@ export function EvaluationsModule({
   );
 
   const [saving, setSaving] = useState(false);
-  const [cycleId, setCycleId] = useState<string | null>(null);
+  const [cycleIds, setCycleIds] = useState<{ basic: string | null; early: string | null }>({
+    basic: null,
+    early: null,
+  });
   const [statusMessage, setStatusMessage] = useState<{ text: string; type: "success" | "error" } | null>(null);
-  const [expandedCode, setExpandedCode] = useState<string | null>("1.1");
+  const [expandedCode, setExpandedCode] = useState<string | null>(initialIndicatorCode || "1.1");
+
+  // Handle deep-link navigation props when jumping from Dashboard, Quick Search, or StandardsModule
+  useEffect(() => {
+    if (initialLevel) {
+      setLevelTab(initialLevel);
+    }
+    const targetStandards =
+      (initialLevel ?? levelTab) === "early" ? EARLY_CHILDHOOD_STANDARDS : BASIC_EDUCATION_STANDARDS;
+
+    if (initialStandardId && targetStandards.some((s) => s.id === initialStandardId)) {
+      setSelectedStandardId(initialStandardId);
+    } else if (initialIndicatorCode) {
+      const clean = initialIndicatorCode.replace(/^ปฐมวัย-/, "");
+      const stdNum = clean.split(".")[0];
+      const matchedStd = targetStandards.find((s) => s.code.replace(/\D/g, "") === stdNum);
+      if (matchedStd) {
+        setSelectedStandardId(matchedStd.id);
+      }
+      setExpandedCode(clean);
+    }
+  }, [initialLevel, initialStandardId, initialIndicatorCode, levelTab]);
 
   // Current active evaluation items
   const activeAllItems = levelTab === "early" ? earlyState : basicState;
@@ -127,60 +168,154 @@ export function EvaluationsModule({
     });
   }, [activeAllItems, currentStandard]);
 
-  // Fetch live evaluations from Supabase (if available)
+  // Reset & hydrate evaluations whenever academicYear changes (Local committed store + Supabase live data)
   const fetchLiveEvaluations = useCallback(async () => {
+    // 1. Hydrate from committed local store first (zero data loss guarantee)
+    const localBasic = loadLocalEvaluations(academicYear, "basic");
+    const localEarly = loadLocalEvaluations(academicYear, "early");
+
+    const applyLocal = (
+      defs: QAIndicatorDef[],
+      localMap: Record<string, ReturnType<typeof loadLocalEvaluations>[string]>
+    ): IndicatorEvaluationState[] =>
+      buildInitialState(defs).map((item) => {
+        const saved = localMap[item.code];
+        if (!saved) return item;
+        return {
+          ...item,
+          selfScore: saved.selfScore ?? 0,
+          evaluatedScore: saved.evaluatedScore ?? null,
+          strengths: saved.strengths ?? "",
+          weaknesses: saved.weaknesses ?? "",
+          improvementPlan: saved.improvementPlan ?? "",
+          riskAssessment: saved.riskAssessment ?? "",
+          bestPracticeNote: saved.bestPracticeNote ?? "",
+          status: saved.status ?? "draft",
+        };
+      });
+
+    setBasicState(applyLocal(BASIC_EDUCATION_INDICATORS, localBasic));
+    setEarlyState(applyLocal(EARLY_CHILDHOOD_INDICATORS, localEarly));
+
     if (!sb) return;
+
     try {
+      // 2. Load attached evidence counts for current academicYear
+      const { data: evRows } = await sb
+        .from("evidence_records")
+        .select("id, description, academic_year, evidence_links(indicators(code))");
+
+      if (evRows) {
+        const basicCounts: Record<string, number> = {};
+        const earlyCounts: Record<string, number> = {};
+
+        (
+          evRows as Array<{
+            description?: string | null;
+            academic_year?: string | null;
+            evidence_links?: Array<{ indicators?: { code?: string } | null }> | null;
+          }>
+        ).forEach((ev) => {
+          if (ev.academic_year && ev.academic_year !== academicYear) return;
+          const tagCode = ev.description?.match(/\[ตัวชี้วัด:\s*([^\]]+)\]/)?.[1]?.trim();
+          const linkedCode = ev.evidence_links?.[0]?.indicators?.code || tagCode;
+          if (!linkedCode) return;
+          if (linkedCode.startsWith("ปฐมวัย-")) {
+            const c = linkedCode.replace(/^ปฐมวัย-/, "");
+            earlyCounts[c] = (earlyCounts[c] || 0) + 1;
+          } else {
+            basicCounts[linkedCode] = (basicCounts[linkedCode] || 0) + 1;
+          }
+        });
+
+        setBasicState((prev) =>
+          prev.map((item) => ({ ...item, evidenceCount: basicCounts[item.code] || 0 }))
+        );
+        setEarlyState((prev) =>
+          prev.map((item) => ({ ...item, evidenceCount: earlyCounts[item.code] || 0 }))
+        );
+      }
+
+      // 3. Load evaluation cycles matching academicYear (separating basic vs early childhood)
       const { data: cycles } = await sb
         .from("evaluation_cycles")
         .select("id, title, status")
-        .limit(1)
-        .maybeSingle();
+        .order("created_at", { ascending: false });
 
-      if (cycles?.id) {
-        setCycleId(cycles.id);
+      if (cycles && cycles.length > 0) {
+        const yearCycles = cycles.filter((c: { title?: string }) =>
+          c.title ? c.title.includes(academicYear) : false
+        );
+        const pool = yearCycles.length > 0 ? yearCycles : cycles;
 
-        const { data: evalRows, error } = await sb
-          .from("evaluations")
-          .select(
+        const earlyCycle = pool.find((c: { title?: string }) => c.title?.includes("ปฐมวัย"));
+        const basicCycle =
+          pool.find((c: { title?: string }) => !c.title?.includes("ปฐมวัย")) || pool[0];
+
+        setCycleIds({
+          basic: basicCycle?.id ?? null,
+          early: earlyCycle?.id ?? null,
+        });
+
+        const cycleIdList = [basicCycle?.id, earlyCycle?.id].filter(Boolean) as string[];
+        if (cycleIdList.length > 0) {
+          const { data: evalRows, error } = await sb
+            .from("evaluations")
+            .select(
+              `
+              id,
+              evaluation_cycle_id,
+              indicator_id,
+              self_score,
+              evaluated_score,
+              level_quality,
+              strengths,
+              weaknesses,
+              improvement_plan,
+              status,
+              indicators:indicator_id(code, title_th, standard_id)
             `
-            id,
-            evaluation_cycle_id,
-            indicator_id,
-            self_score,
-            evaluated_score,
-            level_quality,
-            strengths,
-            weaknesses,
-            improvement_plan,
-            status,
-            indicators:indicator_id(code, title_th, standard_id)
-          `
-          )
-          .eq("evaluation_cycle_id", cycles.id);
+            )
+            .in("evaluation_cycle_id", cycleIdList);
 
-        if (!error && evalRows && evalRows.length > 0) {
-          interface EvalDbResultRow {
-            indicator_id: string;
-            self_score: number | string | null;
-            evaluated_score: number | string | null;
-            level_quality: string | null;
-            strengths: string | null;
-            weaknesses: string | null;
-            improvement_plan: string | null;
-            status: "draft" | "submitted" | "verified" | "approved" | null;
-            indicators: { code?: string; title_th?: string; standard_id?: string } | null;
-          }
-          const evalMap = new Map<string, EvalDbResultRow>();
-          (evalRows as unknown as EvalDbResultRow[]).forEach((row) => {
-            const code = row.indicators?.code;
-            if (code) evalMap.set(code, row);
-          });
+          if (!error && evalRows && evalRows.length > 0) {
+            interface EvalDbResultRow {
+              evaluation_cycle_id: string;
+              indicator_id: string;
+              self_score: number | string | null;
+              evaluated_score: number | string | null;
+              level_quality: string | null;
+              strengths: string | null;
+              weaknesses: string | null;
+              improvement_plan: string | null;
+              status: "draft" | "submitted" | "verified" | "approved" | null;
+              indicators: { code?: string; title_th?: string; standard_id?: string } | null;
+            }
+            const basicMap = new Map<string, EvalDbResultRow>();
+            const earlyMap = new Map<string, EvalDbResultRow>();
 
-          const mergeState = (prev: IndicatorEvaluationState[]) =>
-            prev.map((item) => {
-              const row = evalMap.get(item.code);
-              if (row) {
+            (evalRows as unknown as EvalDbResultRow[]).forEach((row) => {
+              const rawCode = row.indicators?.code;
+              if (!rawCode) return;
+              const isEarlyRow =
+                rawCode.startsWith("ปฐมวัย-") ||
+                (earlyCycle?.id && row.evaluation_cycle_id === earlyCycle.id);
+              const cleanCode = rawCode.replace(/^ปฐมวัย-/, "");
+              if (isEarlyRow) {
+                earlyMap.set(cleanCode, row);
+              } else {
+                basicMap.set(cleanCode, row);
+              }
+            });
+
+            const mergeDbRows = (
+              prev: IndicatorEvaluationState[],
+              dbMap: Map<string, EvalDbResultRow>
+            ) =>
+              prev.map((item) => {
+                const row = dbMap.get(item.code);
+                if (!row) return item;
+                const unpacked = unpackImprovementFields(row.improvement_plan);
                 return {
                   ...item,
                   indicatorId: row.indicator_id,
@@ -188,21 +323,22 @@ export function EvaluationsModule({
                   evaluatedScore: row.evaluated_score ? Number(row.evaluated_score) : null,
                   strengths: row.strengths ?? item.strengths,
                   weaknesses: row.weaknesses ?? item.weaknesses,
-                  improvementPlan: row.improvement_plan ?? item.improvementPlan,
-                  status: row.status ?? "draft",
+                  improvementPlan: unpacked.improvementPlan || item.improvementPlan,
+                  riskAssessment: unpacked.riskAssessment || item.riskAssessment,
+                  bestPracticeNote: unpacked.bestPracticeNote || item.bestPracticeNote,
+                  status: row.status ?? item.status,
                 };
-              }
-              return item;
-            });
+              });
 
-          setBasicState((prev) => mergeState(prev));
-          setEarlyState((prev) => mergeState(prev));
+            if (basicMap.size > 0) setBasicState((prev) => mergeDbRows(prev, basicMap));
+            if (earlyMap.size > 0) setEarlyState((prev) => mergeDbRows(prev, earlyMap));
+          }
         }
       }
     } catch (err: unknown) {
       console.warn("fetchLiveEvaluations fallback:", err);
     }
-  }, [sb]);
+  }, [sb, academicYear]);
 
   useEffect(() => {
     void fetchLiveEvaluations();
@@ -372,32 +508,93 @@ export function EvaluationsModule({
     setStatusMessage(null);
 
     try {
-      if (sb && cycleId) {
-        const { data: indList } = await sb.from("indicators").select("id, code");
-        const indMap = new Map<string, string>();
-        if (indList) {
-          indList.forEach((ind: { id: string; code: string }) => indMap.set(ind.code, ind.id));
+      // 1. Always commit to unified local evaluation store first (prevents data loss even without DB cycle/seed)
+      saveLocalEvaluations(
+        academicYear,
+        levelTab,
+        currentStandardItems.map((item) => ({
+          code: item.code,
+          selfScore: item.selfScore,
+          evaluatedScore: item.evaluatedScore ?? null,
+          strengths: item.strengths,
+          weaknesses: item.weaknesses,
+          improvementPlan: item.improvementPlan,
+          riskAssessment: item.riskAssessment,
+          bestPracticeNote: item.bestPracticeNote,
+          status: targetStatus,
+        }))
+      );
+
+      // 2. Sync to Supabase when connected (auto-creating evaluation_cycle if missing!)
+      const isValidUuid = (v?: string | null) =>
+        Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));
+
+      if (sb) {
+        let activeCycleId = levelTab === "early" ? cycleIds.early : cycleIds.basic;
+
+        if (!activeCycleId && isValidUuid(school?.id) && school?.id) {
+          const cycleTitle = `รอบการประเมินตนเอง (SAR) ปีการศึกษา ${academicYear} (${
+            levelTab === "early" ? "ปฐมวัย" : "ขั้นพื้นฐาน"
+          })`;
+          const { data: createdCycle } = await sb
+            .from("evaluation_cycles")
+            .insert({
+              school_id: school.id,
+              title: cycleTitle,
+              scope: "both",
+              status: "active",
+            })
+            .select("id")
+            .maybeSingle();
+
+          if (createdCycle?.id) {
+            activeCycleId = createdCycle.id;
+            setCycleIds((prev) => ({ ...prev, [levelTab]: createdCycle.id }));
+          }
         }
 
-        for (const item of currentStandardItems) {
-          const matchedIndId = item.indicatorId || indMap.get(item.code);
-          if (matchedIndId) {
-            await sb.from("evaluations").upsert(
-              {
-                evaluation_cycle_id: cycleId,
-                indicator_id: matchedIndId,
-                self_score: item.selfScore,
-                level_quality: item.selfScore >= 3 ? "เป็นไปตามมาตรฐาน" : "อยู่ระหว่างการพัฒนา",
-                strengths: item.strengths || null,
-                weaknesses: item.weaknesses || null,
-                improvement_plan: item.improvementPlan || null,
-                status: targetStatus,
-                evaluator_id: user?.id || null,
-                evaluated_at: new Date().toISOString(),
-                updated_at: new Date().toISOString(),
-              },
-              { onConflict: "evaluation_cycle_id,indicator_id" }
-            );
+        if (activeCycleId) {
+          const { data: indList } = await sb.from("indicators").select("id, code");
+          const indMap = new Map<string, string>();
+          if (indList) {
+            indList.forEach((ind: { id: string; code: string }) => indMap.set(ind.code, ind.id));
+          }
+
+          for (const item of currentStandardItems) {
+            const candidateId = isValidUuid(item.indicatorId)
+              ? item.indicatorId
+              : indMap.get(levelTab === "early" ? `ปฐมวัย-${item.code}` : item.code) ||
+                indMap.get(item.code);
+
+            if (candidateId) {
+              const packedImprovement = packImprovementFields(
+                item.improvementPlan,
+                item.riskAssessment,
+                item.bestPracticeNote
+              );
+
+              await sb.from("evaluations").upsert(
+                {
+                  evaluation_cycle_id: activeCycleId,
+                  indicator_id: candidateId,
+                  self_score: item.selfScore,
+                  level_quality:
+                    item.selfScore >= 3
+                      ? "เป็นไปตามมาตรฐาน"
+                      : item.selfScore > 0
+                      ? "อยู่ระหว่างการพัฒนา"
+                      : "รอการประเมิน",
+                  strengths: item.strengths || null,
+                  weaknesses: item.weaknesses || null,
+                  improvement_plan: packedImprovement,
+                  status: targetStatus,
+                  evaluator_id: user?.id || null,
+                  evaluated_at: new Date().toISOString(),
+                  updated_at: new Date().toISOString(),
+                },
+                { onConflict: "evaluation_cycle_id,indicator_id" }
+              );
+            }
           }
         }
       }
@@ -427,6 +624,7 @@ export function EvaluationsModule({
 
       setStatusMessage({ text: successText, type: "success" });
       showToast(successText, "success", "บันทึกเรียบร้อย");
+      if (onEvaluationsSaved) onEvaluationsSaved();
 
       if (targetStatus === "submitted") {
         showAlert({
@@ -890,6 +1088,19 @@ export function EvaluationsModule({
                           ? "อยู่ระหว่างการพัฒนา"
                           : "รอประเมิน"}
                       </span>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          padding: "2px 8px",
+                          borderRadius: 10,
+                          fontWeight: 600,
+                          background: item.evidenceCount >= 2 ? "#ecfdf5" : "#f8fafc",
+                          color: item.evidenceCount >= 2 ? "#059669" : "#64748b",
+                          border: "1px solid #e2e8f0",
+                        }}
+                      >
+                        หลักฐานแนบ: {item.evidenceCount} ไฟล์
+                      </span>
                     </div>
                     <div style={{ fontSize: 15, fontWeight: 600, color: "#1e293b" }}>
                       {item.title}
@@ -1123,7 +1334,12 @@ export function EvaluationsModule({
                           type="button"
                           className="secondary-button"
                           style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}
-                          onClick={() => onNavigateToEvidence(item.code)}
+                          onClick={() =>
+                            onNavigateToEvidence(
+                              levelTab === "early" ? `ปฐมวัย-${item.code}` : item.code,
+                              levelTab
+                            )
+                          }
                         >
                           <FileCheck2 size={15} /> ผูกร่องรอยหลักฐานกับตัวชี้วัด {item.code}
                         </button>

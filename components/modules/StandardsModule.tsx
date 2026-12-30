@@ -14,6 +14,8 @@ import {
   ChevronUp,
   Sparkles,
   Info,
+  GitCompareArrows,
+  ShieldCheck,
 } from "lucide-react";
 import type { Indicator } from "@/types/database";
 import {
@@ -23,21 +25,30 @@ import {
   BASIC_EDUCATION_INDICATORS,
   ONESQA_RATING_RUBRICS,
 } from "@/lib/qa-framework";
+import {
+  IQA_EARLY_CHILDHOOD_2561,
+  IQA_BASIC_EDUCATION_2561,
+} from "@/lib/qa-ecosystem";
 
 interface StandardsModuleProps {
   indicators?: Indicator[];
   onBack?: () => void;
-  onNavigateToEvaluations?: (standardId?: string) => void;
-  onNavigateToEvidence?: (indicatorCode?: string) => void;
+  onNavigateToEvaluations?: (standardId?: string, level?: "early" | "basic") => void;
+  onNavigateToEvidence?: (indicatorCode?: string, level?: "early" | "basic") => void;
 }
 
 export function StandardsModule({
   onNavigateToEvaluations,
   onNavigateToEvidence,
 }: StandardsModuleProps) {
+  const [frameworkMode, setFrameworkMode] = useState<"iqa" | "eqa" | "crosswalk">("iqa");
   const [levelTab, setLevelTab] = useState<"early" | "basic">("basic");
   const [searchTerm, setSearchTerm] = useState("");
   const [expandedIndicator, setExpandedIndicator] = useState<string | null>(null);
+
+  const activeIqaStandards = useMemo(() => {
+    return levelTab === "early" ? IQA_EARLY_CHILDHOOD_2561 : IQA_BASIC_EDUCATION_2561;
+  }, [levelTab]);
 
   // Load standards based on selected education framework
   const activeStandards = useMemo(() => {
@@ -108,13 +119,13 @@ export function StandardsModule({
               }}
             >
               <Sparkles size={15} />
-              <span>กรอบแนวทางการประกันคุณภาพภายนอก สมศ. (พ.ศ. ๒๕๖๗ - ๒๕๗๑)</span>
+              <span>ระบบนิเวศมาตรฐานการศึกษาครบวงจร: กฎกระทรวงฯ พ.ศ. ๒๕๖๑ (IQA) ↔ สมศ. ๒๕๖๗-๒๕๗๑ (EQA)</span>
             </div>
             <h1 style={{ margin: 0, fontSize: 22, color: "#fff", fontWeight: 700 }}>
-              มาตรฐานและตัวชี้วัดการประเมินคุณภาพภายนอก (ONESQA Standards & Indicators)
+              คลังมาตรฐานและตัวชี้วัดการประกันคุณภาพภายใน – ภายนอก & มาตรฐานชาติ (DOE)
             </h1>
             <p style={{ margin: "6px 0 0", color: "#cbd5e1", fontSize: 13, lineHeight: 1.5 }}>
-              โรงเรียนเทศบาล ๑ บ้านกลาง • ฉบับสถานศึกษาและผู้ประเมินภายนอก (เน้นร่องรอยการทำงานตามสภาพจริง ไม่ต้องทำเอกสารใหม่)
+              โรงเรียนเทศบาล ๑ บ้านกลาง • เชื่อมโยงข้อมูลชุดเดียว (One-Data Single Entry) ลดภาระเอกสารครูตามนโยบายกระทรวงศึกษาธิการ
             </p>
           </div>
 
@@ -181,6 +192,295 @@ export function StandardsModule({
         </div>
       </div>
 
+      {/* Framework Mode Switcher: IQA 2561 vs EQA ONESQA vs Crosswalk Matrix */}
+      <div
+        className="panel"
+        style={{
+          padding: "8px 12px",
+          borderRadius: 12,
+          display: "flex",
+          gap: 8,
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+        }}
+      >
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            onClick={() => setFrameworkMode("iqa")}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 7,
+              padding: "9px 15px",
+              borderRadius: 9,
+              border: frameworkMode === "iqa" ? "1.5px solid #2563eb" : "1px solid transparent",
+              background: frameworkMode === "iqa" ? "#eff6ff" : "#f8fafc",
+              color: frameworkMode === "iqa" ? "#1d4ed8" : "#475569",
+              fontWeight: frameworkMode === "iqa" ? 700 : 500,
+              fontSize: 12.5,
+            }}
+          >
+            <ShieldCheck size={16} />
+            ๑. มาตรฐานประกันคุณภาพภายใน (IQA กฎกระทรวงฯ ๒๕๖๑)
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFrameworkMode("eqa")}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 7,
+              padding: "9px 15px",
+              borderRadius: 9,
+              border: frameworkMode === "eqa" ? "1.5px solid #2563eb" : "1px solid transparent",
+              background: frameworkMode === "eqa" ? "#eff6ff" : "#f8fafc",
+              color: frameworkMode === "eqa" ? "#1d4ed8" : "#475569",
+              fontWeight: frameworkMode === "eqa" ? 700 : 500,
+              fontSize: 12.5,
+            }}
+          >
+            <Award size={16} />
+            ๒. ตัวชี้วัดประกันคุณภาพภายนอก (EQA สมศ. ๒๕๖๗–๒๕๗๑)
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFrameworkMode("crosswalk")}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 7,
+              padding: "9px 15px",
+              borderRadius: 9,
+              border: frameworkMode === "crosswalk" ? "1.5px solid #0d9488" : "1px solid transparent",
+              background: frameworkMode === "crosswalk" ? "#f0fdfa" : "#f8fafc",
+              color: frameworkMode === "crosswalk" ? "#0f766e" : "#475569",
+              fontWeight: frameworkMode === "crosswalk" ? 700 : 500,
+              fontSize: 12.5,
+            }}
+          >
+            <GitCompareArrows size={16} />
+            ๓. ตารางเชื่อมโยง IQA ↔ EQA ↔ มาตรฐานชาติ DOE (ลดภาระครู)
+          </button>
+        </div>
+      </div>
+
+      {/* MODE 1: IQA 2561 INTERNAL STANDARDS */}
+      {frameworkMode === "iqa" && (
+        <div style={{ display: "grid", gap: 14 }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 12,
+              padding: "12px 16px",
+              background: "#eff6ff",
+              border: "1px solid #bfdbfe",
+              borderRadius: 10,
+              color: "#1e3a8a",
+              fontSize: 13,
+            }}
+          >
+            <Info size={18} style={{ flexShrink: 0, color: "#2563eb" }} />
+            <div>
+              <strong>มาตรฐานการประกันคุณภาพภายใน (กฎกระทรวงการประกันคุณภาพการศึกษา พ.ศ. ๒๕๖๑ ข้อ ๓):</strong>{" "}
+              อ้างอิงประกาศกระทรวงศึกษาธิการ พ.ศ. ๒๕๖๑ และมาตรฐานการศึกษา อปท. โดยทุกประเด็นพิจารณาถูกเชื่อมโยงเข้ากับตัวชี้วัด สมศ. อัตโนมัติ เพื่อให้ครูแนบหลักฐานเพียงครั้งเดียว
+            </div>
+          </div>
+
+          {activeIqaStandards.map((std) => (
+            <div key={std.id} className="panel" style={{ padding: 20, borderRadius: 12 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10, marginBottom: 14 }}>
+                <div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4, flexWrap: "wrap" }}>
+                    <span
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 700,
+                        padding: "3px 9px",
+                        borderRadius: 6,
+                        background: "#dbeafe",
+                        color: "#1d4ed8",
+                      }}
+                    >
+                      {std.code}
+                    </span>
+                    <span style={{ fontSize: 11.5, color: "#64748b" }}>{std.ministryRef}</span>
+                  </div>
+                  <h2 style={{ margin: 0, fontSize: 17, color: "#0f172a" }}>{std.title}</h2>
+                  <p style={{ margin: "4px 0 0", fontSize: 12.5, color: "#475569" }}>{std.description}</p>
+                </div>
+
+                {onNavigateToEvaluations && (
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => onNavigateToEvaluations(undefined, levelTab)}
+                  >
+                    <Award size={14} /> บันทึกผลประเมินมาตรฐานนี้
+                  </button>
+                )}
+              </div>
+
+              <div style={{ display: "grid", gap: 10 }}>
+                {std.issues.map((iss) => (
+                  <div
+                    key={iss.code}
+                    style={{
+                      padding: "12px 14px",
+                      borderRadius: 10,
+                      border: "1px solid #e2e8f0",
+                      background: "#f8fafc",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      flexWrap: "wrap",
+                      gap: 12,
+                    }}
+                  >
+                    <div style={{ flex: "1 1 420px" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+                        <strong style={{ fontSize: 13.5, color: "#0f172a" }}>
+                          ประเด็นพิจารณา {iss.code}: {iss.title}
+                        </strong>
+                        <span
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                            padding: "2px 8px",
+                            borderRadius: 10,
+                            background:
+                              iss.doeOutcome === "ผู้เรียนรู้"
+                                ? "#e0f2fe"
+                                : iss.doeOutcome === "ผู้ร่วมสร้างสรรค์นวัตกรรม"
+                                ? "#fae8ff"
+                                : "#dcfce7",
+                            color:
+                              iss.doeOutcome === "ผู้เรียนรู้"
+                                ? "#0369a1"
+                                : iss.doeOutcome === "ผู้ร่วมสร้างสรรค์นวัตกรรม"
+                                ? "#86198f"
+                                : "#166534",
+                          }}
+                        >
+                          DOE มาตรฐานชาติ: {iss.doeOutcome}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 12, color: "#475569" }}>
+                        <strong>นโยบายการศึกษาที่เกี่ยวข้อง:</strong> {iss.policyAlignment}
+                      </div>
+                    </div>
+
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                      <span style={{ fontSize: 11, color: "#64748b", fontWeight: 600 }}>
+                        เชื่อมตัวชี้วัด สมศ.:
+                      </span>
+                      {iss.mappedEqaCodes.map((eqaCode) => (
+                        <button
+                          key={eqaCode}
+                          type="button"
+                          onClick={() => {
+                            if (onNavigateToEvidence) {
+                              onNavigateToEvidence(
+                                levelTab === "early" ? `ปฐมวัย-${eqaCode}` : eqaCode,
+                                levelTab
+                              );
+                            }
+                          }}
+                          title="คลิกเพื่อแนบหลักฐานเชื่อมโยงตัวชี้วัดนี้"
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 700,
+                            padding: "4px 9px",
+                            borderRadius: 6,
+                            border: "1px solid #99f6e4",
+                            background: "#f0fdfa",
+                            color: "#0f766e",
+                          }}
+                        >
+                          สมศ. {eqaCode} ↗
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* MODE 3: CROSSWALK MATRIX (IQA <-> EQA <-> DOE <-> POLICY) */}
+      {frameworkMode === "crosswalk" && (
+        <div className="panel" style={{ padding: 20, borderRadius: 12, display: "grid", gap: 14 }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: 17, color: "#0f172a" }}>
+              ตารางสังเคราะห์ความเชื่อมโยงระบบนิเวศประกันคุณภาพ (IQA พ.ศ. ๒๕๖๑ ↔ EQA สมศ. ๒๕๖๗–๒๕๗๑ ↔ มาตรฐานชาติ DOE)
+            </h2>
+            <span style={{ fontSize: 12.5, color: "#64748b" }}>
+              หลักฐานการปฏิบัติงานจริง ๑ ชิ้นของครู ตอบโจทย์ครบทั้งมาตรฐานสถานศึกษา (IQA), การประเมินภายนอก (สมศ.) และนโยบายลดภาระงานครู
+            </span>
+          </div>
+
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th style={{ width: 95 }}>รหัส IQA</th>
+                  <th>ประเด็นพิจารณาการประกันคุณภาพภายใน (IQA พ.ศ. ๒๕๖๑)</th>
+                  <th style={{ width: 165 }}>ผลลัพธ์มาตรฐานชาติ (DOE)</th>
+                  <th style={{ width: 155 }}>ตัวชี้วัด สมศ. ที่รองรับ</th>
+                  <th>การตอบสนองนโยบายการศึกษา</th>
+                </tr>
+              </thead>
+              <tbody>
+                {activeIqaStandards.flatMap((std) =>
+                  std.issues.map((iss) => (
+                    <tr key={`${std.id}-${iss.code}`}>
+                      <td style={{ fontWeight: 700, color: "#1d4ed8" }}>{iss.code}</td>
+                      <td>
+                        <strong>{iss.title}</strong>
+                        <div style={{ fontSize: 10.5, color: "#64748b" }}>{std.code}</div>
+                      </td>
+                      <td>
+                        <span className="pill-status neutral">{iss.doeOutcome}</span>
+                      </td>
+                      <td>
+                        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                          {iss.mappedEqaCodes.map((c) => (
+                            <span
+                              key={c}
+                              style={{
+                                fontSize: 10.5,
+                                fontWeight: 700,
+                                padding: "2px 6px",
+                                borderRadius: 4,
+                                background: "#ecfdf5",
+                                color: "#047857",
+                                border: "1px solid #a7f3d0",
+                              }}
+                            >
+                              ตัวชี้วัด {c}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td style={{ fontSize: 11.5, color: "#334155" }}>{iss.policyAlignment}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* MODE 2: EQA ONESQA 2567-2571 */}
+      {frameworkMode === "eqa" && (
+        <>
       {/* Guide Banner */}
       <div
         style={{
@@ -311,7 +611,7 @@ export function StandardsModule({
               <button
                 className="secondary-button"
                 style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}
-                onClick={() => onNavigateToEvaluations(currentStandardId)}
+                onClick={() => onNavigateToEvaluations(currentStandardId, levelTab)}
               >
                 <Award size={15} /> ไปที่หน้าประเมินผล
               </button>
@@ -528,7 +828,12 @@ export function StandardsModule({
                         <button
                           className="secondary-button"
                           style={{ fontSize: 12, padding: "5px 12px" }}
-                          onClick={() => onNavigateToEvidence(ind.code)}
+                          onClick={() =>
+                            onNavigateToEvidence(
+                              levelTab === "early" ? `ปฐมวัย-${ind.code}` : ind.code,
+                              levelTab
+                            )
+                          }
                         >
                           ผูกร่องรอยหลักฐานกับตัวชี้วัดนี้
                         </button>
@@ -576,6 +881,8 @@ export function StandardsModule({
           ))}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

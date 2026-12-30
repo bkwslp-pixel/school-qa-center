@@ -18,6 +18,9 @@ import {
   AlertCircle,
   GraduationCap,
   BookOpen,
+  Eye,
+  X,
+  Calendar,
 } from "lucide-react";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { getSupabase } from "@/lib/supabase";
@@ -30,6 +33,9 @@ interface EvidenceModuleProps {
   client?: SupabaseClient | null;
   indicators?: Indicator[];
   academicYear?: string;
+  initialIndicatorCode?: string | null;
+  initialLevel?: "early" | "basic";
+  onClearInitialFilter?: () => void;
   onEvidenceCountChange?: (count: number) => void;
 }
 
@@ -59,6 +65,9 @@ export function EvidenceModule({
   client,
   indicators,
   academicYear = "2567",
+  initialIndicatorCode,
+  initialLevel,
+  onClearInitialFilter,
   onEvidenceCountChange,
 }: EvidenceModuleProps) {
   const { showToast, showConfirm, showAlert } = useNotification();
@@ -68,14 +77,17 @@ export function EvidenceModule({
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
+  const [yearScope, setYearScope] = useState<"current" | "all">("current");
+  const [indicatorFilter, setIndicatorFilter] = useState<string | null>(initialIndicatorCode ?? null);
+  const [previewItem, setPreviewItem] = useState<{ title: string; url: string; isImage: boolean } | null>(null);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [viewMode, setViewMode] = useState<"vault" | "audit">("vault");
-  const [auditLevel, setAuditLevel] = useState<"basic" | "early">("basic");
+  const [auditLevel, setAuditLevel] = useState<"basic" | "early">(initialLevel ?? "basic");
 
   // Form states
   const [newTitle, setNewTitle] = useState("");
   const [newDescription, setNewDescription] = useState("");
-  const [newIndicatorCode, setNewIndicatorCode] = useState("1.1");
+  const [newIndicatorCode, setNewIndicatorCode] = useState(initialIndicatorCode || "1.1");
   const [newType, setNewType] = useState<"document" | "image" | "drive_file" | "link">("document");
   const [newUrl, setNewUrl] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -87,15 +99,31 @@ export function EvidenceModule({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Available indicators for dropdown
-  const indicatorOptions =
-    indicators && indicators.length > 0
-      ? indicators.map((ind) => ({
-          code: ind.code,
-          label: `${ind.code} ${ind.title_th}`,
-          id: ind.id,
-        }))
-      : fallbackIndicatorOptions.map((f) => ({ ...f, id: undefined }));
+  // Sync deep-linked indicator filter from StandardsModule, EvaluationsModule, or Dashboard
+  useEffect(() => {
+    if (initialIndicatorCode) {
+      setIndicatorFilter(initialIndicatorCode);
+      setNewIndicatorCode(initialIndicatorCode);
+      setViewMode("vault");
+    }
+    if (initialLevel) {
+      setAuditLevel(initialLevel);
+    }
+  }, [initialIndicatorCode, initialLevel]);
+
+  // Always expose all 34 ONESQA indicators (16 Basic + 18 Early Childhood), merging DB UUIDs if available
+  const indicatorOptions = useMemo(() => {
+    const isUuid = (val?: string) =>
+      Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
+    const dbMap = new Map<string, string>();
+    (indicators ?? []).forEach((ind) => {
+      if (isUuid(ind.id)) dbMap.set(ind.code, ind.id);
+    });
+    return fallbackIndicatorOptions.map((f) => ({
+      ...f,
+      id: dbMap.get(f.code),
+    }));
+  }, [indicators]);
 
   // Load live data from Supabase
   const fetchEvidence = useCallback(async () => {
@@ -158,16 +186,24 @@ interface EvidenceDbRow {
       if (data) {
         const rawRows = data as unknown as EvidenceDbRow[];
         const mapped: EvidenceRecord[] = rawRows.map((item) => {
-          // Extract linked indicator code if exists
+          // Extract linked indicator code from evidence_links OR fallback tag in description/file_path
           const link = item.evidence_links?.[0];
-          const indicatorCode = link?.indicators?.code || undefined;
+          const tagMatch = item.description?.match(/\[ตัวชี้วัด:\s*([^\]]+)\]/);
+          const pathCodeMatch = item.file_path?.split("/")?.[1];
+          const indicatorCode =
+            link?.indicators?.code ||
+            tagMatch?.[1]?.trim() ||
+            (pathCodeMatch && /^(\d+\.\d+|ปฐมวัย-\d+\.\d+)$/.test(pathCodeMatch) ? pathCodeMatch : undefined);
+          const cleanDesc = item.description
+            ? item.description.replace(/\s*\[ตัวชี้วัด:\s*[^\]]+\]\s*/g, "").trim() || null
+            : null;
           const uploaderName = item.profiles?.full_name || "บุคลากรทางการศึกษา";
 
           return {
             id: item.id,
             school_id: item.school_id,
             title: item.title,
-            description: item.description,
+            description: cleanDesc,
             evidence_type: item.evidence_type,
             file_path: item.file_path,
             external_url: item.external_url,
@@ -242,6 +278,13 @@ interface EvidenceDbRow {
 
       // Check if online with Supabase to insert record
       if (sb) {
+        const descWithTag = [
+          newDescription.trim(),
+          `[ตัวชี้วัด: ${newIndicatorCode}]`,
+        ]
+          .filter(Boolean)
+          .join(" ");
+
         const recordData: {
           title: string;
           description: string | null;
@@ -256,7 +299,7 @@ interface EvidenceDbRow {
           uploader_id?: string;
         } = {
           title: newTitle.trim(),
-          description: newDescription.trim() || null,
+          description: descWithTag,
           evidence_type: newType,
           file_path: filePath,
           external_url: newUrl.trim() || null,
@@ -456,7 +499,31 @@ interface EvidenceDbRow {
     }
   };
 
-  const filtered = evidenceList.filter((item) => {
+  // In-app preview handler for images & PDFs
+  const handlePreviewEvidence = (item: EvidenceRecord) => {
+    if (item.external_url) {
+      window.open(item.external_url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (item.file_path && sb && !item.file_path.startsWith("demo/")) {
+      const { data } = sb.storage.from("qa-evidence").getPublicUrl(item.file_path);
+      if (data?.publicUrl) {
+        const isImg =
+          item.evidence_type === "image" ||
+          /\.(jpg|jpeg|png|webp|gif)$/i.test(item.file_path);
+        setPreviewItem({ title: item.title, url: data.publicUrl, isImage: isImg });
+        return;
+      }
+    }
+    handleOpenEvidence(item);
+  };
+
+  const yearScopedList = useMemo(() => {
+    if (yearScope === "all") return evidenceList;
+    return evidenceList.filter((item) => !item.academic_year || item.academic_year === academicYear);
+  }, [evidenceList, yearScope, academicYear]);
+
+  const filtered = yearScopedList.filter((item) => {
     const searchLower = (search ?? "").trim().toLowerCase();
     const matchesSearch =
       !searchLower ||
@@ -464,22 +531,26 @@ interface EvidenceDbRow {
       (item.description ?? "").toLowerCase().includes(searchLower) ||
       (item.indicator_code ?? "").toLowerCase().includes(searchLower);
     const matchesType = typeFilter === "all" || item.evidence_type === typeFilter;
-    return matchesSearch && matchesType;
+    const matchesIndicator = !indicatorFilter || item.indicator_code === indicatorFilter;
+    return matchesSearch && matchesType && matchesIndicator;
   });
 
-  // Calculate Automated Evidence Completeness Audit
+  // Calculate Automated Evidence Completeness Audit (scoped to selected academic year filter)
   const auditIndicators = auditLevel === "basic" ? BASIC_EDUCATION_INDICATORS : EARLY_CHILDHOOD_INDICATORS;
 
   const auditResults: EvidenceAuditResult[] = useMemo(() => {
     return auditIndicators.map((ind) => {
       const targetCode = auditLevel === "early" ? `ปฐมวัย-${ind.code}` : ind.code;
-      const count = evidenceList.filter((e) => {
-        return e.indicator_code === targetCode || e.indicator_code === ind.code;
+      const count = yearScopedList.filter((e) => {
+        if (auditLevel === "early") {
+          return e.indicator_code === targetCode;
+        }
+        return e.indicator_code === ind.code;
       }).length;
 
       return auditIndicatorEvidence(ind, count);
     });
-  }, [auditIndicators, auditLevel, evidenceList]);
+  }, [auditIndicators, auditLevel, yearScopedList]);
 
   const auditStats = useMemo(() => {
     const total = auditResults.length;
@@ -818,17 +889,88 @@ interface EvidenceDbRow {
       {viewMode === "vault" && (
         <>
           {/* Control Bar */}
-          <div className="panel" style={{ padding: "12px 16px" }}>
+          <div className="panel" style={{ padding: "12px 16px", display: "grid", gap: 10 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, background: "#f3f7fc", padding: "6px 12px", borderRadius: 8, border: "1px solid #e7eef8", width: "min(100%, 360px)" }}>
-                <Search size={16} color="#7890b2" />
-                <input
-                  type="text"
-                  placeholder="ค้นหาชื่อเอกสาร คำอธิบาย หรือรหัสตัวชี้วัด (เช่น 1.1)..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  style={{ border: 0, outline: 0, background: "transparent", fontSize: 12, width: "100%" }}
-                />
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, background: "#f3f7fc", padding: "6px 12px", borderRadius: 8, border: "1px solid #e7eef8", width: "min(100%, 340px)" }}>
+                  <Search size={16} color="#7890b2" />
+                  <input
+                    type="text"
+                    placeholder="ค้นหาชื่อเอกสาร คำอธิบาย หรือรหัสตัวชี้วัด (เช่น 1.1)..."
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    style={{ border: 0, outline: 0, background: "transparent", fontSize: 12, width: "100%" }}
+                  />
+                </div>
+
+                {/* Year Scope Switcher */}
+                <div style={{ display: "inline-flex", background: "#f1f5f9", padding: 3, borderRadius: 8, gap: 3 }}>
+                  <button
+                    type="button"
+                    onClick={() => setYearScope("current")}
+                    style={{
+                      border: "none",
+                      borderRadius: 6,
+                      padding: "5px 10px",
+                      fontSize: 11,
+                      fontWeight: 600,
+                      background: yearScope === "current" ? "#ffffff" : "transparent",
+                      color: yearScope === "current" ? "#1d4ed8" : "#64748b",
+                      boxShadow: yearScope === "current" ? "0 1px 2px rgba(0,0,0,0.08)" : "none",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 4,
+                    }}
+                  >
+                    <Calendar size={12} /> ปี {academicYear}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setYearScope("all")}
+                    style={{
+                      border: "none",
+                      borderRadius: 6,
+                      padding: "5px 10px",
+                      fontSize: 11,
+                      fontWeight: 600,
+                      background: yearScope === "all" ? "#ffffff" : "transparent",
+                      color: yearScope === "all" ? "#1d4ed8" : "#64748b",
+                      boxShadow: yearScope === "all" ? "0 1px 2px rgba(0,0,0,0.08)" : "none",
+                    }}
+                  >
+                    ทุกปี ({evidenceList.length})
+                  </button>
+                </div>
+
+                {indicatorFilter && (
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      padding: "5px 10px",
+                      borderRadius: 8,
+                      background: "#eff6ff",
+                      border: "1px solid #93c5fd",
+                      color: "#1d4ed8",
+                      fontSize: 11,
+                      fontWeight: 700,
+                    }}
+                  >
+                    กรองตัวชี้วัด: {indicatorFilter}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIndicatorFilter(null);
+                        onClearInitialFilter?.();
+                      }}
+                      style={{ background: "none", border: "none", color: "#1d4ed8", padding: 0, display: "grid", placeItems: "center" }}
+                      aria-label="ล้างตัวกรองตัวชี้วัด"
+                    >
+                      <X size={13} />
+                    </button>
+                  </span>
+                )}
               </div>
 
               <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
@@ -957,6 +1099,27 @@ interface EvidenceDbRow {
                       </div>
 
                       <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
+                        {item.file_path && !item.external_url && (item.evidence_type === "image" || /\.pdf$/i.test(item.file_path)) && (
+                          <button
+                            type="button"
+                            onClick={() => handlePreviewEvidence(item)}
+                            style={{
+                              background: "#f8fafc",
+                              border: "1px solid #cbd5e1",
+                              color: "#334155",
+                              borderRadius: 6,
+                              padding: "5px 9px",
+                              fontSize: 11,
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 4,
+                              cursor: "pointer",
+                            }}
+                            title="ดูตัวอย่างในหน้าเว็บ"
+                          >
+                            <Eye size={13} /> ดูตัวอย่าง
+                          </button>
+                        )}
                         <button
                           onClick={() => handleOpenEvidence(item)}
                           style={{
@@ -1004,6 +1167,69 @@ interface EvidenceDbRow {
             </div>
           )}
         </>
+      )}
+
+      {/* In-App Preview Modal for Image / PDF */}
+      {previewItem && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={() => setPreviewItem(null)}
+        >
+          <div
+            className="login-modal"
+            style={{ width: "min(96vw, 880px)", padding: 20 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              className="modal-close"
+              onClick={() => setPreviewItem(null)}
+              aria-label="ปิดหน้าต่างตัวอย่าง"
+            >
+              <X size={18} />
+            </button>
+            <h2 style={{ margin: "0 0 12px", fontSize: 16, paddingRight: 32 }}>
+              ตัวอย่างหลักฐาน: {previewItem.title}
+            </h2>
+            <div
+              style={{
+                background: "#f8fafc",
+                border: "1px solid #e2e8f0",
+                borderRadius: 10,
+                overflow: "hidden",
+                maxHeight: "72vh",
+                display: "grid",
+                placeItems: "center",
+              }}
+            >
+              {previewItem.isImage ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={previewItem.url}
+                  alt={previewItem.title}
+                  style={{ maxWidth: "100%", maxHeight: "70vh", objectFit: "contain" }}
+                />
+              ) : (
+                <iframe
+                  src={previewItem.url}
+                  title={previewItem.title}
+                  style={{ width: "100%", height: "70vh", border: 0 }}
+                />
+              )}
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 12 }}>
+              <a
+                href={previewItem.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="primary-button"
+                style={{ textDecoration: "none" }}
+              >
+                <ExternalLink size={14} /> เปิดในแท็บใหม่ / ดาวน์โหลด
+              </a>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Upload / Link Modal */}

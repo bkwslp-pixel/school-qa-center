@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   Bar,
   BarChart,
@@ -17,12 +17,18 @@ import {
 
 interface AnalyticsGridProps {
   totalIndicators: number;
+  assessmentScope?: string;
+  readinessByLevel?: {
+    earlyPercent: number;
+    basicPercent: number;
+  };
   evaluationsSummary?: {
     excellent?: number;
     good?: number;
     medium?: number;
     fair?: number;
     needsWork?: number;
+    unrated?: number;
   };
 }
 
@@ -48,18 +54,40 @@ const trendData = [
   { year: "2567", internal: 4.5, external: 4.3 },
 ];
 
-export function AnalyticsGrid({ totalIndicators, evaluationsSummary }: AnalyticsGridProps) {
+export function AnalyticsGrid({
+  totalIndicators,
+  assessmentScope,
+  readinessByLevel,
+  evaluationsSummary,
+}: AnalyticsGridProps) {
   const [scopeTab, setScopeTab] = useState<"internal" | "external">("internal");
+
+  useEffect(() => {
+    if (assessmentScope === "ภายนอก") {
+      setScopeTab("external");
+    } else if (assessmentScope === "ภายใน") {
+      setScopeTab("internal");
+    }
+  }, [assessmentScope]);
+
+  const hasLiveSummary =
+    evaluationsSummary &&
+    ((evaluationsSummary.excellent ?? 0) +
+      (evaluationsSummary.good ?? 0) +
+      (evaluationsSummary.medium ?? 0) +
+      (evaluationsSummary.fair ?? 0) +
+      (evaluationsSummary.needsWork ?? 0) >
+      0);
 
   // Dynamic Pie Data if provided from live evaluations
   const activePieData =
-    evaluationsSummary && scopeTab === "internal"
+    hasLiveSummary && scopeTab === "internal"
       ? [
-          { name: "ระดับยอดเยี่ยม", value: evaluationsSummary.excellent ?? 6, color: "#10b981" },
-          { name: "ระดับดีเลิศ", value: evaluationsSummary.good ?? 5, color: "#2563eb" },
-          { name: "ระดับดี", value: evaluationsSummary.medium ?? 3, color: "#d97706" },
-          { name: "ระดับปานกลาง", value: evaluationsSummary.fair ?? 1, color: "#ea580c" },
-          { name: "ระดับกำลังพัฒนา", value: evaluationsSummary.needsWork ?? 0, color: "#dc2626" },
+          { name: "ระดับยอดเยี่ยม (5)", value: evaluationsSummary.excellent ?? 0, color: "#10b981" },
+          { name: "ระดับดีเลิศ (4)", value: evaluationsSummary.good ?? 0, color: "#2563eb" },
+          { name: "ระดับได้มาตรฐาน (3)", value: evaluationsSummary.medium ?? 0, color: "#d97706" },
+          { name: "ระดับกำลังพัฒนา (2)", value: evaluationsSummary.fair ?? 0, color: "#ea580c" },
+          { name: "ระดับเริ่มต้น (1)", value: evaluationsSummary.needsWork ?? 0, color: "#dc2626" },
         ]
       : scopeTab === "internal"
       ? defaultPieDataInternal
@@ -177,9 +205,21 @@ export function AnalyticsGrid({ totalIndicators, evaluationsSummary }: Analytics
         </div>
 
         {[
-          { name: "ระดับปฐมวัย (อนุบาล 1-3)", value: 88, color: "#e94ca5" },
-          { name: "ระดับประถมศึกษา (ป.1 - ป.6)", value: 84, color: "#2578f5" },
-          { name: "ระดับมัธยมศึกษา (ม.1 - ม.3)", value: 78, color: "#16ad72" },
+          {
+            name: "ระดับปฐมวัย (18 ตัวชี้วัด สมศ.)",
+            value: readinessByLevel ? readinessByLevel.earlyPercent : 0,
+            color: "#e94ca5",
+          },
+          {
+            name: "ระดับประถมศึกษา (16 ตัวชี้วัด สมศ.)",
+            value: readinessByLevel ? readinessByLevel.basicPercent : 0,
+            color: "#2578f5",
+          },
+          {
+            name: "ระดับมัธยมศึกษา (16 ตัวชี้วัด สมศ.)",
+            value: readinessByLevel ? readinessByLevel.basicPercent : 0,
+            color: "#16ad72",
+          },
         ].map((item) => (
           <div className="level-progress" key={item.name}>
             <div>
