@@ -130,8 +130,9 @@ export function EvidenceModule({
     if (!sb) return;
     setLoading(true);
     try {
-      // Query evidence_records with uploader and links
-      const { data, error } = await sb
+      // Query evidence_records with uploader and links (with resilient fallback if FK relationship missing)
+      let rawData: unknown[] | null = null;
+      const joinedRes = await sb
         .from("evidence_records")
         .select(
           `
@@ -157,10 +158,23 @@ export function EvidenceModule({
         )
         .order("created_at", { ascending: false });
 
-      if (error) {
-        console.warn("Could not fetch live evidence, using mock:", error.message);
-        return;
+      if (!joinedRes.error) {
+        rawData = joinedRes.data;
+      } else {
+        const plainRes = await sb
+          .from("evidence_records")
+          .select(
+            "id, school_id, title, description, evidence_type, file_path, external_url, file_size_bytes, mime_type, academic_year, status, created_at"
+          )
+          .order("created_at", { ascending: false });
+
+        if (plainRes.error) {
+          console.warn("Could not fetch live evidence:", plainRes.error.message);
+          return;
+        }
+        rawData = plainRes.data;
       }
+      const data = rawData;
 
 interface EvidenceDbRow {
   id: string;

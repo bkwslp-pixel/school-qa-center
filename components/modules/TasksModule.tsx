@@ -83,7 +83,8 @@ export function TasksModule({
     if (!sb) return;
     setLoading(true);
     try {
-      const { data, error } = await sb
+      let rawData: unknown[] | null = null;
+      const joinedRes = await sb
         .from("tasks")
         .select(
           `
@@ -104,10 +105,22 @@ export function TasksModule({
         .order("status", { ascending: true })
         .order("due_at", { ascending: true });
 
-      if (error) {
-        console.warn("Could not fetch live tasks:", error.message);
-        return;
+      if (!joinedRes.error) {
+        rawData = joinedRes.data;
+      } else {
+        const plainRes = await sb
+          .from("tasks")
+          .select("id, school_id, indicator_id, assignee_id, title, description, status, priority, due_at, created_at")
+          .order("status", { ascending: true })
+          .order("due_at", { ascending: true });
+
+        if (plainRes.error) {
+          console.warn("Could not fetch live tasks:", plainRes.error.message);
+          return;
+        }
+        rawData = plainRes.data;
       }
+      const data = rawData;
 
       if (data) {
         const rawTasks = data as unknown as TaskDbRow[];
